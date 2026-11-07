@@ -296,4 +296,51 @@ class AICoreTranslatorTest {
         )
         assertFalse(AICoreTranslator.isPolicyOrSafetyError(ordinaryError))
     }
+
+    @Test
+    fun `parseTranslationsResponse parses keyed json object correctly`() {
+        val raw = """
+            {
+              "0": "PADA TAHUN 20XX,",
+              "1": "KEMANUSIAAN TERJERUMUS...",
+              "2": "*KAIJIN DAPAT DITERJEMAHKAN SEBAGAI MONSTER",
+              "3": "UNTUK MELINDUNGI DUNIA..."
+            }
+        """.trimIndent()
+        val parsed = AICoreTranslator.parseTranslationsResponse(raw, expectedCount = 4)
+
+        assertNotNull(parsed)
+        assertEquals(4, parsed!!.size)
+        assertEquals("PADA TAHUN 20XX,", parsed[0])
+        assertEquals("KEMANUSIAAN TERJERUMUS...", parsed[1])
+        assertEquals("*KAIJIN DAPAT DITERJEMAHKAN SEBAGAI MONSTER", parsed[2])
+        assertEquals("UNTUK MELINDUNGI DUNIA...", parsed[3])
+    }
+
+    @Test
+    fun `parseTranslationsResponse handles omitted middle key without shifting subsequent keys`() {
+        // Key 2 is omitted by LLM
+        val raw = """
+            {
+              "0": "PADA TAHUN 20XX,",
+              "1": "KEMANUSIAAN TERJERUMUS...",
+              "3": "UNTUK MELINDUNGI DUNIA, SEBUAH TIM RANGER MUNCUL--"
+            }
+        """.trimIndent()
+        val parsed = AICoreTranslator.parseTranslationsResponse(raw, expectedCount = 4)
+
+        assertNotNull(parsed)
+        assertEquals(3, parsed!!.size)
+        assertEquals("PADA TAHUN 20XX,", parsed[0])
+        assertEquals("KEMANUSIAAN TERJERUMUS...", parsed[1])
+        assertNull(parsed[2]) // Key 2 is missing, NOT shifted!
+        assertEquals("UNTUK MELINDUNGI DUNIA, SEBUAH TIM RANGER MUNCUL--", parsed[3]) // Key 3 is preserved at index 3!
+    }
+
+    @Test
+    fun `buildSystemInstruction requires translating all footnotes and explanatory notes`() {
+        val instruction = AICoreTranslator.buildSystemInstruction("Indonesian")
+        assertTrue(instruction.contains("explanatory translation footnotes"))
+        assertTrue(instruction.contains("Never omit or skip any text block"))
+    }
 }

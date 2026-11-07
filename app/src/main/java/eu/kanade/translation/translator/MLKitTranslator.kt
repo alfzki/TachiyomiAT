@@ -23,8 +23,16 @@ class MLKitTranslator(
     private var conditions = DownloadConditions.Builder().build()
 
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
+        translate(pages, eu.kanade.translation.model.TranslationContext())
+    }
+
+    override suspend fun translate(
+        pages: MutableMap<String, PageTranslation>,
+        context: eu.kanade.translation.model.TranslationContext,
+    ) {
         Tasks.await(translator.downloadModelIfNeeded(conditions))
 
+        var pageIdx = 0
         for ((_, page) in pages) {
             for (block in page.blocks) {
                 val cleanText = ComicTextPreprocessor.preprocessOcrBlockText(block.text)
@@ -43,6 +51,9 @@ class MLKitTranslator(
             page.blocks = page.blocks.filterNot {
                 it.translation.isBlank() || it.translation.contains("RTMTH")
             }.toMutableList()
+
+            pageIdx++
+            context.onPageProgress?.invoke(pageIdx, pages.size)
         }
     }
 

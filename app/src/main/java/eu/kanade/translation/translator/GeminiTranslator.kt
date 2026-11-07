@@ -46,6 +46,13 @@ class GeminiTranslator(
     )
 
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
+        translate(pages, eu.kanade.translation.model.TranslationContext())
+    }
+
+    override suspend fun translate(
+        pages: MutableMap<String, PageTranslation>,
+        context: eu.kanade.translation.model.TranslationContext,
+    ) {
         try {
             logcat { "GeminiTranslator: Starting translation from ${fromLang.label} to ${toLang.label}" }
             logcat { "GeminiTranslator: Using model $actualModelName with temp=$temp, maxTokens=$maxOutputToken" }
@@ -177,6 +184,7 @@ class GeminiTranslator(
             var translatedBlocks = 0
             var removedWatermarks = 0
 
+            var pageIdx = 0
             for ((k, v) in pages) {
                 // Set translator type for rendering optimizations
                 v.translatorType = "gemini"
@@ -191,6 +199,8 @@ class GeminiTranslator(
                 v.blocks =
                     v.blocks.filterNot { it.translation.contains("RTMTH") }.toMutableList()
                 removedWatermarks += (originalSize - v.blocks.size)
+                pageIdx++
+                context.onPageProgress?.invoke(pageIdx, pages.size)
             }
 
             logcat {

@@ -70,6 +70,15 @@ class TranslationManager(
     val isRunning: Boolean
         get() = translator.isRunning
 
+    val isPaused: Boolean
+        get() = translator.isPaused
+
+    val isRunningFlow
+        get() = translator.isRunningFlow
+
+    val isPausedFlow
+        get() = translator.isPausedFlow
+
     val queueState
         get() = translator.queueState
 
@@ -83,7 +92,6 @@ class TranslationManager(
 
     fun pauseTranslation() {
         translator.pause()
-        translator.stop()
     }
 
     fun clearQueue() {
@@ -143,7 +151,7 @@ class TranslationManager(
         source: Source,
     ): Boolean {
         val file = provider.findTranslationFile(chapterName, chapterScanlator, mangaTitle, source)
-        return file?.exists() == true
+        return file?.exists() == true && file.length() > 0L
     }
 
     fun isChapterTranslated(
@@ -302,7 +310,10 @@ class TranslationManager(
         .flatMapLatest { translations ->
             translations
                 .map { translation ->
-                    translation.progressFlow.drop(1).map { translation }
+                    kotlinx.coroutines.flow.merge(
+                        translation.progressFlow.drop(1).map { translation },
+                        translation.stageFlow.drop(1).map { translation },
+                    )
                 }
                 .merge()
         }

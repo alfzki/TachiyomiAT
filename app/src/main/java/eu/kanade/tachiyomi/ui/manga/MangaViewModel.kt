@@ -196,7 +196,7 @@ class MangaViewModel(
     // Progress ticks often, so only the download indicators that read it recompose instead of every tick rebuilding
     // the chapter list
     private val downloadProgress = mutableStateMapOf<Long, Int>()
-    private val translationProgress = mutableStateMapOf<Long, Pair<Int, Int>>()
+    private val translationProgress = mutableStateMapOf<Long, eu.kanade.translation.model.TranslationProgressInfo>()
     private val translationErrors = mutableStateMapOf<Long, String?>()
 
     // A finished chapter leaves the queue, and its last status change can be lost with it, so its state is left to
@@ -337,7 +337,11 @@ class MangaViewModel(
                 .filter { it.manga.id == mangaId }
                 .catch { logcat(LogPriority.ERROR, it) }
                 .collect {
-                    translationProgress[it.chapter.id] = it.progress to it.totalPages
+                    translationProgress[it.chapter.id] = eu.kanade.translation.model.TranslationProgressInfo(
+                        it.progress,
+                        it.totalPages,
+                        it.stage,
+                    )
                 }
         }
         viewModelScope.launch(Dispatchers.Default) {
@@ -625,7 +629,11 @@ class MangaViewModel(
         translationStates.update {
             it + (chapterId to translation.status)
         }
-        translationProgress[chapterId] = translation.progress to translation.totalPages
+        translationProgress[chapterId] = eu.kanade.translation.model.TranslationProgressInfo(
+            translation.progress,
+            translation.totalPages,
+            translation.stage,
+        )
         translationErrors[chapterId] = translation.error
     }
 
@@ -633,12 +641,12 @@ class MangaViewModel(
         return downloadProgress[chapterId] ?: 0
     }
 
-    fun getTranslationProgress(chapterId: Long): Pair<Int, Int> {
+    fun getTranslationProgress(chapterId: Long): eu.kanade.translation.model.TranslationProgressInfo {
         return translationProgress[chapterId]
-            ?: (
-                translationManager.getQueuedTranslationOrNull(chapterId)?.let { it.progress to it.totalPages }
-                    ?: (0 to 0)
-                )
+            ?: translationManager.getQueuedTranslationOrNull(chapterId)?.let {
+                eu.kanade.translation.model.TranslationProgressInfo(it.progress, it.totalPages, it.stage)
+            }
+            ?: eu.kanade.translation.model.TranslationProgressInfo(0, 0, Translation.Stage.OCR)
     }
 
     fun getTranslationError(chapterId: Long): String? {

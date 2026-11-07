@@ -91,7 +91,9 @@ fun MangaScreen(
     onDownloadChapter: ((List<ChapterList.Item>, ChapterDownloadAction) -> Unit)?,
     onTranslationChapter: ((ChapterList.Item, ChapterTranslationAction) -> Unit)?,
     downloadProgressProvider: (chapterId: Long) -> Int,
-    translationProgressProvider: (chapterId: Long) -> Pair<Int, Int> = { 0 to 0 },
+    translationProgressProvider: (chapterId: Long) -> eu.kanade.translation.model.TranslationProgressInfo = {
+        eu.kanade.translation.model.TranslationProgressInfo()
+    },
     translationErrorProvider: (chapterId: Long) -> String? = { null },
     onAddToLibraryClicked: () -> Unit,
     onWebViewClicked: (() -> Unit)?,
@@ -233,7 +235,9 @@ private fun MangaScreenSmallImpl(
     onDownloadChapter: ((List<ChapterList.Item>, ChapterDownloadAction) -> Unit)?,
     onTranslationChapter: ((ChapterList.Item, ChapterTranslationAction) -> Unit)?,
     downloadProgressProvider: (chapterId: Long) -> Int,
-    translationProgressProvider: (chapterId: Long) -> Pair<Int, Int> = { 0 to 0 },
+    translationProgressProvider: (chapterId: Long) -> eu.kanade.translation.model.TranslationProgressInfo = {
+        eu.kanade.translation.model.TranslationProgressInfo()
+    },
     translationErrorProvider: (chapterId: Long) -> String? = { null },
     onAddToLibraryClicked: () -> Unit,
     onWebViewClicked: (() -> Unit)?,
@@ -471,7 +475,9 @@ fun MangaScreenLargeImpl(
     onDownloadChapter: ((List<ChapterList.Item>, ChapterDownloadAction) -> Unit)?,
     onTranslationChapter: ((ChapterList.Item, ChapterTranslationAction) -> Unit)?,
     downloadProgressProvider: (chapterId: Long) -> Int,
-    translationProgressProvider: (chapterId: Long) -> Pair<Int, Int> = { 0 to 0 },
+    translationProgressProvider: (chapterId: Long) -> eu.kanade.translation.model.TranslationProgressInfo = {
+        eu.kanade.translation.model.TranslationProgressInfo()
+    },
     translationErrorProvider: (chapterId: Long) -> String? = { null },
     onAddToLibraryClicked: () -> Unit,
     onWebViewClicked: (() -> Unit)?,
@@ -744,7 +750,9 @@ private fun LazyListScope.sharedChapterItems(
     onDownloadChapter: ((List<ChapterList.Item>, ChapterDownloadAction) -> Unit)?,
     onTranslationChapter: ((ChapterList.Item, ChapterTranslationAction) -> Unit)?,
     downloadProgressProvider: (chapterId: Long) -> Int,
-    translationProgressProvider: (chapterId: Long) -> Pair<Int, Int> = { 0 to 0 },
+    translationProgressProvider: (chapterId: Long) -> eu.kanade.translation.model.TranslationProgressInfo = {
+        eu.kanade.translation.model.TranslationProgressInfo()
+    },
     translationErrorProvider: (chapterId: Long) -> String? = { null },
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onChapterSwipe: (ChapterList.Item, LibraryPreferences.ChapterSwipeAction) -> Unit,

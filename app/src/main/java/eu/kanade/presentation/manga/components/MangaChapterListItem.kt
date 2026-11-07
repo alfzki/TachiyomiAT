@@ -59,7 +59,9 @@ fun MangaChapterListItem(
     downloadStateProvider: () -> Download.State,
     translationStateProvider: () -> Translation.State,
     downloadProgressProvider: () -> Int,
-    translationProgressProvider: () -> Pair<Int, Int> = { 0 to 0 },
+    translationProgressProvider: () -> eu.kanade.translation.model.TranslationProgressInfo = {
+        eu.kanade.translation.model.TranslationProgressInfo()
+    },
     translationErrorProvider: () -> String? = { null },
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,

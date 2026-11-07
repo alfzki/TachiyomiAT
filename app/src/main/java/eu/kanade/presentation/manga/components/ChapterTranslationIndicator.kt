@@ -50,7 +50,9 @@ fun ChapterTranslationIndicator(
     translationStateProvider: () -> Translation.State,
     onClick: (ChapterTranslationAction) -> Unit,
     modifier: Modifier = Modifier,
-    translationProgressProvider: () -> Pair<Int, Int> = { 0 to 0 },
+    translationProgressProvider: () -> eu.kanade.translation.model.TranslationProgressInfo = {
+        eu.kanade.translation.model.TranslationProgressInfo()
+    },
     translationErrorProvider: () -> String? = { null },
 ) {
     when (translationStateProvider()) {
@@ -111,7 +113,9 @@ private fun TranslatingIndicator(
     enabled: Boolean,
     onClick: (ChapterTranslationAction) -> Unit,
     modifier: Modifier = Modifier,
-    progressProvider: () -> Pair<Int, Int> = { 0 to 0 },
+    progressProvider: () -> eu.kanade.translation.model.TranslationProgressInfo = {
+        eu.kanade.translation.model.TranslationProgressInfo()
+    },
 ) {
     var isMenuExpanded by remember { mutableStateOf(false) }
     Box(
@@ -126,11 +130,16 @@ private fun TranslatingIndicator(
         contentAlignment = Alignment.Center,
     ) {
         val strokeColor = MaterialTheme.colorScheme.onSurfaceVariant
-        val (progress, totalPages) = progressProvider()
+        val (progress, totalPages, stage) = progressProvider()
 
         if (totalPages > 0) {
+            val fraction = when (stage) {
+                Translation.Stage.OCR -> (progress.toFloat() / totalPages.toFloat()) * 0.5f
+                Translation.Stage.TRANSLATING -> 0.5f + (progress.toFloat() / totalPages.toFloat()) * 0.5f
+            }.coerceIn(0.01f, 0.98f)
+
             CircularProgressIndicator(
-                progress = { (progress.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f) },
+                progress = { fraction },
                 modifier = IndicatorModifier,
                 color = strokeColor,
                 strokeWidth = IndicatorStrokeWidth,
@@ -149,10 +158,14 @@ private fun TranslatingIndicator(
 
         DropdownMenu(expanded = isMenuExpanded, onDismissRequest = { isMenuExpanded = false }) {
             if (totalPages > 0) {
+                val progressText = when (stage) {
+                    Translation.Stage.OCR -> stringResource(ATMR.strings.translation_ocr_progress, progress, totalPages)
+                    Translation.Stage.TRANSLATING -> stringResource(ATMR.strings.translation_translating_progress, progress, totalPages)
+                }
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = stringResource(ATMR.strings.translation_pages_progress, progress, totalPages),
+                            text = progressText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

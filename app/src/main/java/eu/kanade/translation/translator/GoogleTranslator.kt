@@ -19,10 +19,20 @@ class GoogleTranslator(
     val okHttpClient = OkHttpClient()
 
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
+        translate(pages, eu.kanade.translation.model.TranslationContext())
+    }
+
+    override suspend fun translate(
+        pages: MutableMap<String, PageTranslation>,
+        context: eu.kanade.translation.model.TranslationContext,
+    ) {
+        var pageIdx = 0
         pages.mapValues { (_, v) ->
             v.blocks.map { b ->
                 b.translation = translateText(toLang.code, b.text)
             }
+            pageIdx++
+            context.onPageProgress?.invoke(pageIdx, pages.size)
         }
     }
 
