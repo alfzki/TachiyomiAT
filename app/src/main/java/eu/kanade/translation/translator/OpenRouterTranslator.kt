@@ -25,6 +25,13 @@ class OpenRouterTranslator(
 ) : TextTranslator {
     private val okHttpClient = OkHttpClient()
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
+        translate(pages, eu.kanade.translation.model.TranslationContext())
+    }
+
+    override suspend fun translate(
+        pages: MutableMap<String, PageTranslation>,
+        context: eu.kanade.translation.model.TranslationContext,
+    ) {
         try {
             val data = pages.mapValues { (k, v) -> v.blocks.map { b -> b.text } }
             val json = JSONObject(data)
@@ -96,6 +103,7 @@ class OpenRouterTranslator(
             val resJson =
                 JSONObject(json2.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content"))
 
+            var pageIdx = 0
             for ((k, v) in pages) {
                 v.blocks.forEachIndexed { i, b ->
                     run {
@@ -105,6 +113,8 @@ class OpenRouterTranslator(
                 }
                 v.blocks =
                     v.blocks.filterNot { it.translation.contains("RTMTH") }.toMutableList()
+                pageIdx++
+                context.onPageProgress?.invoke(pageIdx, pages.size)
             }
         } catch (e: Exception) {
             logcat { "Image Translation Error : ${e.stackTraceToString()}" }

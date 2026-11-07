@@ -25,9 +25,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import logcat.LogPriority
 import org.json.JSONArray
+import org.json.JSONObject
 import tachiyomi.core.common.util.system.logcat
 import kotlin.math.abs
 
@@ -110,7 +112,8 @@ class AICoreTranslator(
 
         var previousDialogs = emptyList<Pair<String, String>>()
 
-        for (pageKey in sortedPageKeys) {
+        for ((pageIndex, pageKey) in sortedPageKeys.withIndex()) {
+            context.onPageProgress?.invoke(pageIndex + 1, sortedPageKeys.size)
             val pageTranslation = pages[pageKey] ?: continue
             val sortedBlocks = sortBlocksInReadingOrder(pageTranslation.blocks, fromLang)
             if (sortedBlocks.isEmpty()) continue
@@ -144,8 +147,7 @@ class AICoreTranslator(
             }
 
             try {
-                var translations: List<String>? = null
-                try {
+                val parsedMap = try {
                     logcat(LogPriority.INFO) {
                         "AICore: executing page translation for $pageKey (${sortedBlocks.size} blocks)..."
                     }
@@ -156,47 +158,41 @@ class AICoreTranslator(
                     )
                     val rawOutput = response?.candidates?.firstOrNull()?.text
                     logcat(LogPriority.INFO) { "AICore: page translation raw output: $rawOutput" }
-                    val parsed = parseJsonArrayResponse(rawOutput, expectedCount = sortedBlocks.size)
-                    if (parsed != null && parsed.isNotEmpty()) {
-                        translations = parsed
-                    }
+                    parseTranslationsResponse(rawOutput, expectedCount = sortedBlocks.size)
                 } catch (e: Throwable) {
                     logcat(LogPriority.WARN, e) { "AICore page translation failed, falling back to per-block" }
+                    null
                 }
 
-                if (translations != null && translations.size == sortedBlocks.size) {
-                    sortedBlocks.forEachIndexed { index, block ->
-                        val trans = translations[index]
-                        block.translation = if (trans.isNotBlank()) trans else block.text
+                for ((index, block) in sortedBlocks.withIndex()) {
+                    val batchTrans = parsedMap?.get(index)?.takeIf { it.isNotBlank() }
+                    if (batchTrans != null) {
+                        block.translation = batchTrans
+                        continue
                     }
-                } else {
-                    for ((index, block) in sortedBlocks.withIndex()) {
-                        val existingTrans = translations?.getOrNull(index)?.takeIf { it.isNotBlank() }
-                        if (existingTrans != null) {
-                            block.translation = existingTrans
-                            continue
-                        }
-                        val normalizedText = normalizeOcrText(block.text)
-                        val singlePrompt = "Translate the following comic dialog into ${toLang.label}. " +
-                            "Replace watermarks or site links with \"RTMTH\". " +
-                            "Output ONLY the translation without quotes:\n$normalizedText"
-                        val blockPrompt = if (systemInstruction == null) {
-                            "$systemInstructionText\n\n$singlePrompt"
-                        } else {
-                            singlePrompt
-                        }
-                        try {
-                            val blockResponse = executePrompt(
-                                prompt = blockPrompt,
-                                pageBitmap = pageBitmap,
-                                systemInstruction = systemInstruction,
-                            )
-                            val trans = blockResponse?.candidates?.firstOrNull()?.text?.trim()
-                            block.translation = if (!trans.isNullOrBlank()) trans else block.text
-                        } catch (e: Exception) {
-                            logcat(LogPriority.WARN, e) { "AICore fallback block translation failed" }
-                            block.translation = block.text
-                        }
+
+                    // Only fall back to single-block prompt if missing from batch output
+                    val normalizedText = normalizeOcrText(block.text)
+                    val singlePrompt = "Translate the following comic dialog or explanatory note into ${toLang.label}. " +
+                        "Translate all side notes and explanatory footnotes accurately. " +
+                        "Replace watermarks or site links with \"RTMTH\". " +
+                        "Output ONLY the translation without quotes:\n$normalizedText"
+                    val blockPrompt = if (systemInstruction == null) {
+                        "$systemInstructionText\n\n$singlePrompt"
+                    } else {
+                        singlePrompt
+                    }
+                    try {
+                        val blockResponse = executePrompt(
+                            prompt = blockPrompt,
+                            pageBitmap = pageBitmap,
+                            systemInstruction = systemInstruction,
+                        )
+                        val trans = blockResponse?.candidates?.firstOrNull()?.text?.trim()
+                        block.translation = if (!trans.isNullOrBlank()) trans else block.text
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "AICore fallback block translation failed for index $index" }
+                        block.translation = block.text
                     }
                 }
 
@@ -458,9 +454,10 @@ class AICoreTranslator(
                 3. Maintain consistent character pronouns and honorifics within each scene (e.g., "aku/kamu" for casual speech, inner thoughts, and peers; "saya/Anda" or "Tuan/Pak" for formal and respectful dialogue).
                 4. Keep established comic/manhwa terminology natural and consistent (e.g., Hunter, Gate, Dungeon, Raid, Guild, Rank, Mana, Boss, Awakening, Status Window).
                 5. Ensure every output sentence uses natural, grammatically correct $targetLangName vocabulary (never invent non-existent verb-noun combinations).
-                6. Replace any watermarks, translator credits, or website URLs (e.g. scanlation credits or domain names like "*.com") with "RTMTH".
-                7. Return ONLY a valid JSON array of strings matching the exact number and order of input blocks: ["translation 1", "translation 2", ...].
-                8. Do NOT include markdown formatting, code fences (```), or explanations. Never include raw unescaped newlines inside the JSON strings.
+                6. Replace any scanlation watermarks or website URLs (e.g. "colamanga.com") with "RTMTH".
+                7. Output a valid JSON object where keys match the exact numeric input keys ("0", "1", "2", ...). Every single input key MUST be present in the output.
+                8. Translate ALL text blocks without exception: speech bubbles, narration boxes, sound effects, side notes, and explanatory translation footnotes (e.g. "*KAIJIN CAN BE TRANSLATED AS 'MONSTER'" -> "*KAIJIN DAPAT DITERJEMAHKAN SEBAGAI MONSTER", "*TORI" -> "*TORI / BURUNG"). Never omit or skip any text block.
+                9. Do NOT include markdown formatting, code fences (```), or explanations. Never include raw unescaped newlines inside JSON string values.
             """.trimIndent()
         }
 
@@ -592,14 +589,93 @@ class AICoreTranslator(
                 builder.append("\n")
             }
 
-            val jsonArrayString = json.encodeToString(currentTexts)
+            val keyedMap = currentTexts.mapIndexed { index, text -> index.toString() to text }.toMap()
+            val jsonObjectString = json.encodeToString(keyedMap)
             builder.append("### Current Page Texts (Translate to ").append(targetLanguage).append("):\n")
-            builder.append("Translate each text into ").append(targetLanguage)
-                .append(", replace watermarks/URLs with \"RTMTH\", and output ONLY a JSON array of strings of length ")
-                .append(currentTexts.size).append(":\n")
-            builder.append(jsonArrayString)
+            builder.append("Translate each numbered text into ").append(targetLanguage)
+                .append(", replace watermarks/URLs with \"RTMTH\", and output ONLY a JSON object with keys from \"0\" to \"")
+                .append(currentTexts.size - 1).append("\":\n")
+            builder.append(jsonObjectString)
 
             return builder.toString()
+        }
+
+        fun parseTranslationsResponse(rawText: String?, expectedCount: Int): Map<Int, String>? {
+            if (rawText.isNullOrBlank()) return null
+            var cleaned = rawText.trim()
+
+            if (cleaned.startsWith("```")) {
+                cleaned = cleaned.removePrefix("```json").removePrefix("```").trim()
+                if (cleaned.endsWith("```")) {
+                    cleaned = cleaned.removeSuffix("```").trim()
+                }
+            }
+
+            // 1. Try parsing JSON Object: {"0": "...", "1": "..."}
+            val objStart = cleaned.indexOf('{')
+            val objEnd = cleaned.lastIndexOf('}')
+            if (objStart != -1 && objEnd != -1 && objEnd > objStart) {
+                val jsonSubstr = sanitizeJsonStringLiterals(cleaned.substring(objStart, objEnd + 1))
+                try {
+                    val element = json.parseToJsonElement(jsonSubstr)
+                    if (element is JsonObject) {
+                        val map = mutableMapOf<Int, String>()
+                        for ((key, value) in element) {
+                            val idx = key.toIntOrNull()
+                            if (idx != null) {
+                                val text = if (value is JsonPrimitive) value.content else value.toString()
+                                map[idx] = text
+                            }
+                        }
+                        if (map.isNotEmpty()) return map
+                    }
+                } catch (_: Throwable) {
+                    try {
+                        val jsonObj = JSONObject(jsonSubstr)
+                        val map = mutableMapOf<Int, String>()
+                        val keys = jsonObj.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            val idx = key.toIntOrNull()
+                            if (idx != null) {
+                                map[idx] = jsonObj.optString(key, "")
+                            }
+                        }
+                        if (map.isNotEmpty()) return map
+                    } catch (_: Throwable) {}
+                }
+            }
+
+            // 2. Fallback: JSON Array ["...", "..."]
+            val arrStart = cleaned.indexOf('[')
+            val arrEnd = cleaned.lastIndexOf(']')
+            if (arrStart != -1 && arrEnd != -1 && arrEnd > arrStart) {
+                val jsonSubstr = sanitizeJsonStringLiterals(cleaned.substring(arrStart, arrEnd + 1))
+                val list = try {
+                    val element = json.parseToJsonElement(jsonSubstr)
+                    if (element is JsonArray) {
+                        element.map { if (it is JsonPrimitive) it.content else it.toString() }
+                    } else null
+                } catch (_: Throwable) {
+                    try {
+                        val jsonArr = JSONArray(jsonSubstr)
+                        (0 until jsonArr.length()).map { jsonArr.optString(it, "") }
+                    } catch (_: Throwable) { null }
+                }
+
+                // If array size matches exactly, we can map 1-to-1 safely without any shifting risks
+                if (list != null && list.size == expectedCount) {
+                    return list.mapIndexed { i, s -> i to s }.toMap()
+                }
+            }
+
+            // 3. Numbered lines fallback (e.g. "1. translation\n2. translation")
+            val numbered = parseNumberedLinesResponse(cleaned, expectedCount)
+            if (numbered != null && numbered.size == expectedCount) {
+                return numbered.mapIndexed { i, s -> i to s }.toMap()
+            }
+
+            return null
         }
 
         fun parseJsonArrayResponse(rawText: String?, expectedCount: Int? = null): List<String>? {
@@ -620,26 +696,16 @@ class AICoreTranslator(
                 val jsonResult = try {
                     val element = json.parseToJsonElement(jsonSubstr)
                     if (element is JsonArray) {
-                        element.map {
-                            if (it is JsonPrimitive) it.content else it.toString()
-                        }
-                    } else {
-                        null
-                    }
+                        element.map { if (it is JsonPrimitive) it.content else it.toString() }
+                    } else null
                 } catch (_: Throwable) {
                     try {
                         val jsonArray = JSONArray(jsonSubstr)
-                        val result = mutableListOf<String>()
-                        for (i in 0 until jsonArray.length()) {
-                            result.add(jsonArray.optString(i, ""))
-                        }
-                        result
-                    } catch (_: Throwable) {
-                        null
-                    }
+                        (0 until jsonArray.length()).map { jsonArray.optString(it, "") }
+                    } catch (_: Throwable) { null }
                 }
                 if (jsonResult != null) {
-                    if (expectedCount == null || jsonResult.size == expectedCount || jsonResult.isNotEmpty()) {
+                    if (expectedCount == null || jsonResult.size == expectedCount) {
                         return jsonResult
                     }
                 }

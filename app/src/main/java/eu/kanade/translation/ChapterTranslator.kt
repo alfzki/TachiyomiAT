@@ -70,6 +70,12 @@ class ChapterTranslator(
     private val _queueState = MutableStateFlow<List<Translation>>(emptyList())
     val queueState = _queueState.asStateFlow()
 
+    private val _isRunningFlow = MutableStateFlow(false)
+    val isRunningFlow = _isRunningFlow.asStateFlow()
+
+    private val _isPausedFlow = MutableStateFlow(false)
+    val isPausedFlow = _isPausedFlow.asStateFlow()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var translationJob: Job? = null
@@ -97,6 +103,8 @@ class ChapterTranslator(
         val pending = queueState.value.filter { it.status != Translation.State.TRANSLATED }
         pending.forEach { if (it.status != Translation.State.QUEUE) it.status = Translation.State.QUEUE }
         isPaused = false
+        _isPausedFlow.value = false
+        _isRunningFlow.value = true
         launchTranslatorJob()
         return pending.isNotEmpty()
     }
@@ -105,8 +113,10 @@ class ChapterTranslator(
         cancelTranslatorJob()
         queueState.value.filter { it.status == Translation.State.TRANSLATING }
             .forEach { it.status = Translation.State.ERROR }
+        _isRunningFlow.value = false
         if (reason != null) return
         isPaused = false
+        _isPausedFlow.value = false
     }
 
     fun pause() {
@@ -114,6 +124,8 @@ class ChapterTranslator(
         queueState.value.filter { it.status == Translation.State.TRANSLATING }
             .forEach { it.status = Translation.State.QUEUE }
         isPaused = true
+        _isPausedFlow.value = true
+        _isRunningFlow.value = false
     }
 
     fun clearQueue() {
@@ -133,36 +145,40 @@ class ChapterTranslator(
         if (isRunning) return
 
         translationJob = scope.launch {
-            val activeTranslationFlow = queueState.transformLatest { queue ->
-                while (true) {
-                    val activeTranslations =
-                        queue.asSequence().filter { it.status.value <= Translation.State.TRANSLATING.value }
-                            .groupBy { it.source }.toList().take(5).map { (_, translations) -> translations.first() }
-                    emit(activeTranslations)
+            try {
+                val activeTranslationFlow = queueState.transformLatest { queue ->
+                    while (true) {
+                        val activeTranslations =
+                            queue.asSequence().filter { it.status.value <= Translation.State.TRANSLATING.value }
+                                .groupBy { it.source }.toList().take(5).map { (_, translations) -> translations.first() }
+                        emit(activeTranslations)
 
-                    if (activeTranslations.isEmpty()) break
-                    val activeTranslationsErroredFlow =
-                        combine(activeTranslations.map(Translation::statusFlow)) { states ->
-                            states.contains(Translation.State.ERROR)
-                        }.filter { it }
-                    activeTranslationsErroredFlow.first()
-                }
-            }.distinctUntilChanged()
-            supervisorScope {
-                val translationJobs = mutableMapOf<Translation, Job>()
-
-                activeTranslationFlow.collectLatest { activeTranslations ->
-                    val translationJobsToStop = translationJobs.filter { it.key !in activeTranslations }
-                    translationJobsToStop.forEach { (download, job) ->
-                        job.cancel()
-                        translationJobs.remove(download)
+                        if (activeTranslations.isEmpty()) break
+                        val activeTranslationsErroredFlow =
+                            combine(activeTranslations.map(Translation::statusFlow)) { states ->
+                                states.contains(Translation.State.ERROR)
+                            }.filter { it }
+                        activeTranslationsErroredFlow.first()
                     }
+                }.distinctUntilChanged()
+                supervisorScope {
+                    val translationJobs = mutableMapOf<Translation, Job>()
 
-                    val translationsToStart = activeTranslations.filter { it !in translationJobs }
-                    translationsToStart.forEach { translation ->
-                        translationJobs[translation] = launchTranslationJob(translation)
+                    activeTranslationFlow.collectLatest { activeTranslations ->
+                        val translationJobsToStop = translationJobs.filter { it.key !in activeTranslations }
+                        translationJobsToStop.forEach { (download, job) ->
+                            job.cancel()
+                            translationJobs.remove(download)
+                        }
+
+                        val translationsToStart = activeTranslations.filter { it !in translationJobs }
+                        translationsToStart.forEach { translation ->
+                            translationJobs[translation] = launchTranslationJob(translation)
+                        }
                     }
                 }
+            } finally {
+                _isRunningFlow.value = false
             }
         }
     }
@@ -241,6 +257,8 @@ class ChapterTranslator(
     private suspend fun translateChapter(translation: Translation) {
         try {
             translation.error = null
+            translation.status = Translation.State.TRANSLATING
+            translation.stage = Translation.Stage.OCR
             translation.progress = 0
 
             // Directory where chapter images is stored
@@ -369,7 +387,15 @@ class ChapterTranslator(
                                         reader.getInputStream(pageKey)
                                     }
                                 },
+                                onPageProgress = { current, total ->
+                                    translation.stage = Translation.Stage.TRANSLATING
+                                    translation.progress = current
+                                    translation.totalPages = total
+                                },
                             )
+                            translation.stage = Translation.Stage.TRANSLATING
+                            translation.progress = 0
+                            translation.totalPages = pages.size
                             translator.translate(pages, translationContext)
                         }
                     } else {
@@ -378,6 +404,7 @@ class ChapterTranslator(
                             .sortedWith { f1, f2 ->
                                 f1.name.orEmpty().compareToCaseInsensitiveNaturalOrder(f2.name.orEmpty())
                             }
+                        translation.stage = Translation.Stage.OCR
                         translation.totalPages = files.size
                         for ((index, file) in files.withIndex()) {
                             coroutineContext.ensureActive()
@@ -411,7 +438,15 @@ class ChapterTranslator(
                                     }
                                 }
                             },
+                            onPageProgress = { current, total ->
+                                translation.stage = Translation.Stage.TRANSLATING
+                                translation.progress = current
+                                translation.totalPages = total
+                            },
                         )
+                        translation.stage = Translation.Stage.TRANSLATING
+                        translation.progress = 0
+                        translation.totalPages = pages.size
                         translator.translate(pages, translationContext)
                     }
                 }

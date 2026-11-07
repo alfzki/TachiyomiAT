@@ -63,6 +63,13 @@ class CloudTranslator(
     }
 
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
+        translate(pages, eu.kanade.translation.model.TranslationContext())
+    }
+
+    override suspend fun translate(
+        pages: MutableMap<String, PageTranslation>,
+        context: eu.kanade.translation.model.TranslationContext,
+    ) {
         // Initialize service if needed (on IO thread)
         initializeServiceIfNeeded()
 
@@ -86,6 +93,7 @@ class CloudTranslator(
                 var totalBlocks = 0
                 var translatedBlocks = 0
                 var failedBlocks = 0
+                var pageIdx = 0
 
                 for ((pageKey, pageTranslation) in pages) {
                     try {
@@ -237,6 +245,8 @@ class CloudTranslator(
                         if (removedWatermarks > 0) {
                             logcat { "CloudTranslator: Removed $removedWatermarks watermark blocks from page $pageKey" }
                         }
+                        pageIdx++
+                        context.onPageProgress?.invoke(pageIdx, pages.size)
                     } catch (e: Exception) {
                         logcat(LogPriority.ERROR) {
                             "Error translating page $pageKey: ${e.message}\n${e.stackTraceToString()}"

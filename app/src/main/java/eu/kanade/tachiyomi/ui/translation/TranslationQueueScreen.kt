@@ -61,6 +61,8 @@ object TranslationQueueScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val viewModel = metroViewModel<TranslationQueueViewModel>()
         val queueList by viewModel.queueState.collectAsStateWithLifecycle()
+        val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
+        val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
         val queueCount by remember {
             derivedStateOf { queueList.size }
         }
@@ -107,7 +109,6 @@ object TranslationQueueScreen : Screen() {
             },
             floatingActionButton = {
                 if (queueList.isNotEmpty()) {
-                    val isRunning = viewModel.isRunning
                     SmallExtendedFloatingActionButton(
                         text = {
                             val id = if (isRunning) MR.strings.action_pause else MR.strings.action_resume
@@ -168,6 +169,7 @@ object TranslationQueueScreen : Screen() {
                         ) { translation ->
                             TranslationQueueItem(
                                 translation = translation,
+                                isPaused = isPaused,
                                 onCancel = { viewModel.cancel(translation) },
                                 onRetry = { viewModel.retry(translation) },
                             )
@@ -181,11 +183,13 @@ object TranslationQueueScreen : Screen() {
     @Composable
     private fun TranslationQueueItem(
         translation: Translation,
+        isPaused: Boolean,
         onCancel: () -> Unit,
         onRetry: () -> Unit,
         modifier: Modifier = Modifier,
     ) {
         val status by translation.statusFlow.collectAsState()
+        val stage by translation.stageFlow.collectAsState()
         val progress by translation.progressFlow.collectAsState()
         val totalPages by translation.totalPagesFlow.collectAsState()
         val error by translation.errorFlow.collectAsState()
@@ -223,25 +227,35 @@ object TranslationQueueScreen : Screen() {
 
                 when (status) {
                     Translation.State.TRANSLATING -> {
+                        val progressText = if (totalPages > 0) {
+                            when (stage) {
+                                Translation.Stage.OCR -> stringResource(ATMR.strings.translation_ocr_progress, progress, totalPages)
+                                Translation.Stage.TRANSLATING -> stringResource(ATMR.strings.translation_translating_progress, progress, totalPages)
+                            }
+                        } else {
+                            stringResource(MR.strings.loading)
+                        }
+
+                        Text(
+                            text = progressText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+
                         if (totalPages > 0) {
-                            Text(
-                                text = stringResource(ATMR.strings.translation_pages_progress, progress, totalPages),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            val fraction = when (stage) {
+                                Translation.Stage.OCR -> (progress.toFloat() / totalPages.toFloat()) * 0.5f
+                                Translation.Stage.TRANSLATING -> 0.5f + (progress.toFloat() / totalPages.toFloat()) * 0.5f
+                            }.coerceIn(0.01f, 0.98f)
+
                             LinearProgressIndicator(
-                                progress = { (progress.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f) },
+                                progress = { fraction },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
                                 strokeCap = StrokeCap.Round,
                             )
                         } else {
-                            Text(
-                                text = stringResource(MR.strings.loading),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             LinearProgressIndicator(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -250,8 +264,13 @@ object TranslationQueueScreen : Screen() {
                         }
                     }
                     Translation.State.QUEUE -> {
+                        val textRes = if (isPaused) {
+                            MR.strings.paused
+                        } else {
+                            ATMR.strings.translation_state_in_queue
+                        }
                         Text(
-                            text = stringResource(MR.strings.paused),
+                            text = stringResource(textRes),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

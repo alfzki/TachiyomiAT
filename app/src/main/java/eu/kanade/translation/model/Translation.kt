@@ -48,6 +48,17 @@ data class Translation(
         }
 
     @Transient
+    private val _stageFlow = MutableStateFlow(Stage.OCR)
+
+    @Transient
+    val stageFlow = _stageFlow.asStateFlow()
+    var stage: Stage
+        get() = _stageFlow.value
+        set(value) {
+            _stageFlow.value = value
+        }
+
+    @Transient
     private val _errorFlow = MutableStateFlow<String?>(null)
 
     @Transient
@@ -65,4 +76,15 @@ data class Translation(
         TRANSLATED(3),
         ERROR(4),
     }
+
+    enum class Stage(val value: Int) {
+        OCR(0),
+        TRANSLATING(1),
+    }
 }
+
+data class TranslationProgressInfo(
+    val progress: Int = 0,
+    val totalPages: Int = 0,
+    val stage: Translation.Stage = Translation.Stage.OCR,
+)

@@ -32,8 +32,11 @@ class TranslationQueueViewModel(
     val queueState: StateFlow<List<Translation>> = translationManager.queueState
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), emptyList())
 
-    val isRunning: Boolean
-        get() = translationManager.isRunning
+    val isRunning: StateFlow<Boolean> = translationManager.isRunningFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), translationManager.isRunning)
+
+    val isPaused: StateFlow<Boolean> = translationManager.isPausedFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), translationManager.isPaused)
 
     fun startTranslation() {
         translationManager.startTranslation()

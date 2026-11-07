@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pref_category_translations">Terjemahan</string>
+    <string name="pref_translation_summary">Terjemahan Otomatis</string>
+    <string name="manga_translate">Terjemahkan</string>
+    <string name="error_mlkit_language_unsupported">MLKit tidak mendukung bahasa ini</string>
+    <string name="error_aicore_unavailable">AICore (Gemini Nano NPU) tidak tersedia di perangkat ini</string>
+    <string name="pref_aicore_image_context">Gunakan Konteks Gambar Halaman (AICore)</string>
+    <string name="pref_aicore_image_context_summary">Kirim gambar halaman bersama sinopsis dan dialog untuk meningkatkan kualitas terjemahan NPU</string>
+    <string name="pref_aicore_model_variant">Varian Model AICore NPU</string>
+    <string name="pref_show_translations">Tampilkan Terjemahan</string>
+    <string name="pref_translate_after_downloading">Terjemahkan Setelah Mengunduh</string>
+    <string name="pref_reader_font">Font Pembaca</string>
+    <string name="pref_group_setup">Pengaturan Terjemahan</string>
+    <string name="pref_translate_from">Terjemahkan Dari</string>
+    <string name="pref_translate_to">Terjemahkan Ke</string>
+    <string name="pref_group_engine">Penerjemah</string>
+    <string name="pref_translator_engine">Mesin Penerjemah</string>
+    <string name="pref_sub_engine_api_key">Kunci Rahasia Anda</string>
+    <string name="pref_engine_api_key">Kunci API LLM</string>
+    <string name="pref_group_advanced">Pengaturan Lanjutan</string>
+    <string name="pref_engine_model">Model LLM</string>
+    <string name="pref_engine_temperature">Temperatur LLM</string>
+    <string name="pref_engine_max_output">Jumlah Token Output Maksimal LLM</string>
+    <string name="action_show_translations">Tampilkan terjemahan</string>
+    <string name="action_hide_translations">Sembunyikan terjemahan</string>
+    <string name="pref_translate_from_auto">Deteksi Otomatis</string>
+
+    <!-- Reader Translation Settings & Profiles -->
+    <string name="pref_category_translation">Terjemahan</string>
+    <string name="pref_translation_profile_active">Profil Aktif</string>
+    <string name="pref_translation_profile_cjk">CJK (Korea/Jepang/Mandarin)</string>
+    <string name="pref_translation_profile_latin">Latin (Spanyol/Indonesia/Inggris)</string>
+    <string name="pref_translation_no_translations">Tidak ada terjemahan tersedia untuk chapter ini</string>
+    <string name="action_delete_bubble">Hapus balon</string>
+    <string name="pref_cloud_api_key">Kunci API Google Cloud</string>
+    <string name="pref_cloud_api_key_summary">Kunci API Google Cloud Translation Anda</string>
+    <string name="pref_cloud_detection_method">Metode Deteksi Bahasa</string>
+    <string name="pref_text_margin">Margin Teks</string>
+    <string name="pref_padding_multiplier">Pengali Padding</string>
+    <string name="pref_oval_height_margin">Margin Tinggi Oval</string>
+    <string name="pref_reset_defaults">Kembalikan ke Default</string>
+    <string name="pref_translation_text_margin">Margin Teks</string>
+    <string name="pref_translation_padding">Pengali Padding</string>
+    <string name="pref_translation_oval_height">% Tinggi Oval</string>
+    <string name="pref_translation_h_padding">Padding Horizontal</string>
+    <string name="pref_translation_v_padding">Padding Vertikal</string>
+
+    <!-- Translation Queue & Errors -->
+    <string name="label_translation_queue">Antrean terjemahan</string>
+    <string name="translation_queue_empty">Antrean terjemahan kosong</string>
+    <string name="translation_error_title">Terjemahan Gagal</string>
+    <string name="translation_error_not_downloaded">Chapter harus diunduh terlebih dahulu sebelum diterjemahkan</string>
+    <string name="translation_error_api_key_missing">Kunci API belum diisi di Pengaturan Terjemahan</string>
+    <string name="translation_error_quota_exceeded">Batas kuota atau rate limit API terlampaui</string>
+    <string name="translation_error_network">Koneksi jaringan terputus saat menerjemahkan</string>
+    <string name="translation_error_generic">Terjemahan gagal: %s</string>
+    <string name="translation_pages_progress">%1$d dari %2$d halaman</string>
+    <string name="translation_ocr_progress">Memindai: %1$d dari %2$d halaman</string>
+    <string name="translation_translating_progress">Menerjemahkan: %1$d dari %2$d halaman</string>
+    <string name="translation_state_in_queue">Dalam antrean</string>
+    <string name="action_view_translation_queue">Lihat Antrean Terjemahan</string>
+</resources>

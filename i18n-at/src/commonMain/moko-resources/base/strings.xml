@@ -57,5 +57,8 @@
     <string name="translation_error_network">Network connection failed during translation</string>
     <string name="translation_error_generic">Translation failed: %s</string>
     <string name="translation_pages_progress">%1$d of %2$d pages</string>
+    <string name="translation_ocr_progress">OCR: %1$d of %2$d pages</string>
+    <string name="translation_translating_progress">Translating: %1$d of %2$d pages</string>
+    <string name="translation_state_in_queue">In queue</string>
     <string name="action_view_translation_queue">View Translation Queue</string>
 </resources>
