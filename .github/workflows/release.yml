@@ -46,7 +46,12 @@ jobs:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Decode signing keystore
-        run: echo "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/antsy.keystore"
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/antsy.keystore"
+          else
+            echo "SIGNING_KEY secret not configured; falling back to default Android debug keystore."
+          fi
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
 
@@ -101,7 +106,12 @@ jobs:
           cache-disabled: true
 
       - name: Decode signing keystore
-        run: echo "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/antsy.keystore"
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/antsy.keystore"
+          else
+            echo "SIGNING_KEY secret not configured; falling back to default Android debug keystore."
+          fi
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
 
@@ -130,6 +140,8 @@ jobs:
     name: Create GitHub Release
     runs-on: ubuntu-26.04
     needs: [get_tag, build, build_foss]
+    permissions:
+      contents: write
 
     steps:
       - name: Download all artifacts
@@ -171,6 +183,6 @@ jobs:
             mihon-armeabi-v7a-${{ needs.get_tag.outputs.tag }}.apk
             mihon-x86-${{ needs.get_tag.outputs.tag }}.apk
             mihon-x86_64-${{ needs.get_tag.outputs.tag }}.apk
-          draft: true
+          draft: false
           prerelease: false
-          token: ${{ secrets.MIHON_BOT_TOKEN }}
+          token: ${{ secrets.MIHON_BOT_TOKEN || secrets.GITHUB_TOKEN }}

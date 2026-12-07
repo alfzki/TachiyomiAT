@@ -47,12 +47,18 @@ android {
     }
 
     if (System.getenv("MIHON_GITHUB_RELEASE").toBoolean()) {
-        signingConfigs {
-            named("debug") {
-                storeFile = file(System.getenv("storeFile"))
-                storePassword = System.getenv("storePassword")
-                keyAlias = System.getenv("keyAlias")
-                keyPassword = System.getenv("keyPassword")
+        val envStoreFile = System.getenv("storeFile")?.let(::file)
+        val envKeyAlias = System.getenv("keyAlias")
+        if (envStoreFile != null && envStoreFile.exists() && envStoreFile.length() > 0 &&
+            !envKeyAlias.isNullOrBlank()
+        ) {
+            signingConfigs {
+                named("debug") {
+                    storeFile = envStoreFile
+                    storePassword = System.getenv("storePassword")
+                    keyAlias = envKeyAlias
+                    keyPassword = System.getenv("keyPassword")
+                }
             }
         }
     } else if (keystorePropertiesFile.exists()) {
