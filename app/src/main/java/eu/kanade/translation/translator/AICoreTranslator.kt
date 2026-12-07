@@ -76,11 +76,15 @@ class AICoreTranslator(
 ) : TextTranslator {
 
     private val clampedMaxOutputTokens = maxOutputTokens.coerceIn(128, 1024)
-    private val clampedTemperature = temperature.coerceIn(0.0f, 1.0f)
+    // On-device small LLMs hallucinate or break JSON at high temperatures (e.g. default 1.0);
+    // cap to 0.4f for faithful, consistent comic translation.
+    private val clampedTemperature = temperature.coerceIn(0.0f, 0.4f)
 
     private var model: GenerativeModel? = null
     private var multimediaSupported = true
     private var systemPromptSupported: Boolean? = null
+    private var mlkitFallback: MLKitTranslator? = null
+    private var lastCallBlockedBySafety = false
 
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
         translate(pages, TranslationContext())
@@ -98,7 +102,7 @@ class AICoreTranslator(
         }
         logcat(LogPriority.INFO) { "AICore: canUseSystemPrompt = $canUseSystemPrompt" }
 
-        val systemInstructionText = buildSystemInstruction(toLang.label)
+        val systemInstructionText = buildSystemInstruction(toLang.label, fromLang)
 
         val systemInstruction = if (canUseSystemPrompt) {
             SystemInstruction(systemInstructionText)
@@ -118,99 +122,160 @@ class AICoreTranslator(
             val sortedBlocks = sortBlocksInReadingOrder(pageTranslation.blocks, fromLang)
             if (sortedBlocks.isEmpty()) continue
 
-            val currentTexts = sortedBlocks.map { normalizeOcrText(it.text) }
-            val prompt = buildContextualPrompt(
-                context = context,
-                targetLanguage = toLang.label,
-                previousDialogs = previousDialogs,
-                currentTexts = currentTexts,
-            )
-
-            val fullPrompt = if (systemInstruction == null) {
-                "$systemInstructionText\n\n$prompt"
-            } else {
-                prompt
-            }
-
-            val pageBitmap = if (useImageContext && multimediaSupported) {
-                logcat(LogPriority.INFO) { "AICore: loading page bitmap for $pageKey..." }
-                try {
-                    context.pageBitmapLoader?.invoke(pageKey).also {
-                        logcat(LogPriority.INFO) { "AICore: page bitmap loaded: ${it?.width}x${it?.height}" }
-                    }
-                } catch (e: Exception) {
-                    logcat(LogPriority.WARN, e) { "Failed to load page bitmap for $pageKey" }
-                    null
-                }
-            } else {
-                null
-            }
+            val chunks = chunkBlocks(sortedBlocks, CHUNK_SIZE)
 
             try {
-                val parsedMap = try {
-                    logcat(LogPriority.INFO) {
-                        "AICore: executing page translation for $pageKey (${sortedBlocks.size} blocks)..."
-                    }
-                    val response = executePrompt(
-                        prompt = fullPrompt,
-                        pageBitmap = pageBitmap,
-                        systemInstruction = systemInstruction,
+                for (chunk in chunks) {
+                    val currentTexts = chunk.map { normalizeOcrText(it.text, fromLang) }
+                    val prompt = buildContextualPrompt(
+                        context = context,
+                        targetLanguage = toLang.label,
+                        previousDialogs = previousDialogs,
+                        currentTexts = currentTexts,
+                        sourceLanguage = fromLang.takeIf { it != TextRecognizerLanguage.AUTO }?.label,
                     )
-                    val rawOutput = response?.candidates?.firstOrNull()?.text
-                    logcat(LogPriority.INFO) { "AICore: page translation raw output: $rawOutput" }
-                    parseTranslationsResponse(rawOutput, expectedCount = sortedBlocks.size)
-                } catch (e: Throwable) {
-                    logcat(LogPriority.WARN, e) { "AICore page translation failed, falling back to per-block" }
-                    null
-                }
 
-                for ((index, block) in sortedBlocks.withIndex()) {
-                    val batchTrans = parsedMap?.get(index)?.takeIf { it.isNotBlank() }
-                    if (batchTrans != null) {
-                        block.translation = batchTrans
-                        continue
-                    }
-
-                    // Only fall back to single-block prompt if missing from batch output
-                    val normalizedText = normalizeOcrText(block.text)
-                    val singlePrompt = "Translate the following comic dialog or explanatory note into ${toLang.label}. " +
-                        "Translate all side notes and explanatory footnotes accurately. " +
-                        "Replace watermarks or site links with \"RTMTH\". " +
-                        "Output ONLY the translation without quotes:\n$normalizedText"
-                    val blockPrompt = if (systemInstruction == null) {
-                        "$systemInstructionText\n\n$singlePrompt"
+                    val fullPrompt = if (systemInstruction == null) {
+                        "$systemInstructionText\n\n$prompt"
                     } else {
-                        singlePrompt
+                        prompt
                     }
+
+                    val chunkBitmap = loadChunkBitmap(pageKey, chunk, context)
+
                     try {
-                        val blockResponse = executePrompt(
-                            prompt = blockPrompt,
-                            pageBitmap = pageBitmap,
-                            systemInstruction = systemInstruction,
-                        )
-                        val trans = blockResponse?.candidates?.firstOrNull()?.text?.trim()
-                        block.translation = if (!trans.isNullOrBlank()) trans else block.text
-                    } catch (e: Exception) {
-                        logcat(LogPriority.WARN, e) { "AICore fallback block translation failed for index $index" }
-                        block.translation = block.text
+                        lastCallBlockedBySafety = false
+                        val parsedMap = try {
+                            logcat(LogPriority.INFO) {
+                                "AICore: executing chunk translation for $pageKey (${chunk.size} blocks)..."
+                            }
+                            val response = executePrompt(
+                                prompt = fullPrompt,
+                                pageBitmap = chunkBitmap,
+                                systemInstruction = systemInstruction,
+                            )
+                            val rawOutput = response?.candidates?.firstOrNull()?.text
+                            logcat(LogPriority.INFO) { "AICore: chunk translation raw output: $rawOutput" }
+                            parseTranslationsResponse(rawOutput, expectedCount = chunk.size)
+                        } catch (e: Throwable) {
+                            logcat(LogPriority.WARN, e) { "AICore chunk translation failed, falling back to per-block" }
+                            null
+                        }
+
+                        for ((index, block) in chunk.withIndex()) {
+                            val batchTrans = parsedMap?.get(index)?.takeIf { it.isNotBlank() }
+                            if (batchTrans != null) {
+                                block.translation = ComicTextPreprocessor.postProcessAiOutput(
+                                    sourceText = block.text,
+                                    translatedText = batchTrans,
+                                    toLang = toLang,
+                                )
+                                continue
+                            }
+
+                            // Fall back to contextual single-block prompt if missing from batch output
+                            val normalizedText = normalizeOcrText(block.text, fromLang)
+                            val singlePrompt = buildSingleBlockFallbackPrompt(
+                                text = normalizedText,
+                                targetLanguage = toLang.label,
+                                sourceLanguage = fromLang.takeIf { it != TextRecognizerLanguage.AUTO }?.label,
+                                mangaTitle = context.mangaTitle,
+                                previousDialogs = previousDialogs.takeLast(2),
+                            )
+                            val blockPrompt = if (systemInstruction == null) {
+                                "$systemInstructionText\n\n$singlePrompt"
+                            } else {
+                                singlePrompt
+                            }
+                            lastCallBlockedBySafety = false
+                            val trans = try {
+                                val blockResponse = executePrompt(
+                                    prompt = blockPrompt,
+                                    pageBitmap = chunkBitmap,
+                                    systemInstruction = systemInstruction,
+                                )
+                                blockResponse?.candidates?.firstOrNull()?.text?.trim()
+                            } catch (e: Exception) {
+                                logcat(LogPriority.WARN, e) {
+                                    "AICore fallback block translation failed for index $index"
+                                }
+                                null
+                            }
+
+                            val unwrappedTrans = trans?.let { raw ->
+                                if (raw.startsWith("{") || raw.startsWith("```")) {
+                                    parseTranslationsResponse(raw, expectedCount = 1)?.get(0)?.takeIf { it.isNotBlank() }
+                                        ?: raw
+                                } else {
+                                    raw
+                                }
+                            }
+
+                            block.translation = when {
+                                !unwrappedTrans.isNullOrBlank() -> ComicTextPreprocessor.postProcessAiOutput(
+                                    sourceText = block.text,
+                                    translatedText = unwrappedTrans,
+                                    toLang = toLang,
+                                )
+                                lastCallBlockedBySafety -> translateBlockWithMlkitFallback(normalizedText) ?: block.text
+                                else -> block.text
+                            }
+                        }
+
+                        val chunkValidDialogs = chunk.filterNot {
+                            it.translation.isBlank() || it.translation.contains("RTMTH")
+                        }.map { it.text to it.translation }
+                        if (chunkValidDialogs.isNotEmpty()) {
+                            previousDialogs = (previousDialogs + chunkValidDialogs).takeLast(MAX_CONTEXT_DIALOGS)
+                        }
+                    } finally {
+                        chunkBitmap?.recycle()
                     }
                 }
 
                 pageTranslation.blocks = sortedBlocks.filterNot {
                     it.translation.contains("RTMTH")
                 }.toMutableList()
-
-                val validDialogs = pageTranslation.blocks.filterNot {
-                    it.translation.isBlank()
-                }.map { it.text to it.translation }
-                if (validDialogs.isNotEmpty()) {
-                    previousDialogs = validDialogs.takeLast(4)
-                }
             } finally {
-                pageBitmap?.recycle()
                 runCatching { generativeModel.clearImplicitCaches() }
                 delay(100L)
             }
+        }
+    }
+
+    private suspend fun loadChunkBitmap(
+        pageKey: String,
+        chunk: List<TranslationBlock>,
+        context: TranslationContext,
+    ): Bitmap? {
+        if (!useImageContext || !multimediaSupported) return null
+        return try {
+            val minY = chunk.minOfOrNull { it.y } ?: 0f
+            val maxY = chunk.maxOfOrNull { it.y + it.height } ?: 0f
+            val regionLoader = context.pageRegionBitmapLoader
+            if (regionLoader != null && maxY > minY) {
+                regionLoader.invoke(pageKey, minY, maxY)
+            } else {
+                context.pageBitmapLoader?.invoke(pageKey)
+            }.also {
+                logcat(LogPriority.INFO) { "AICore: chunk bitmap loaded for $pageKey: ${it?.width}x${it?.height}" }
+            }
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Failed to load chunk bitmap for $pageKey" }
+            null
+        }
+    }
+
+    private suspend fun translateBlockWithMlkitFallback(normalizedText: String): String? {
+        if (fromLang == TextRecognizerLanguage.AUTO) return null
+        if (!TextTranslatorLanguage.mlkitSupportedLanguages().contains(toLang)) return null
+        return try {
+            val fallback = mlkitFallback ?: MLKitTranslator(fromLang, toLang).also { mlkitFallback = it }
+            logcat(LogPriority.INFO) { "AICore: falling back to on-device MLKit for safety-blocked block" }
+            fallback.translateSingleText(normalizedText)
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "AICore: MLKit safety fallback failed" }
+            null
         }
     }
 
@@ -349,6 +414,7 @@ class AICoreTranslator(
             } catch (t: Throwable) {
                 lastError = t
                 if (isPolicyOrSafetyError(t)) {
+                    lastCallBlockedBySafety = true
                     logcat(LogPriority.INFO) {
                         "AICore: request blocked by AICore on-device safety policy ([ErrorCode 4]), skipping retry"
                     }
@@ -416,12 +482,53 @@ class AICoreTranslator(
     override fun close() {
         model?.close()
         model = null
+        mlkitFallback?.close()
+        mlkitFallback = null
     }
 
     companion object {
+        internal const val CHUNK_SIZE = 8
+        internal const val MAX_CONTEXT_DIALOGS = 6
+
         private val json = Json {
             ignoreUnknownKeys = true
             isLenient = true
+        }
+
+        internal fun chunkBlocks(
+            blocks: List<TranslationBlock>,
+            chunkSize: Int = CHUNK_SIZE,
+        ): List<List<TranslationBlock>> {
+            if (blocks.isEmpty()) return emptyList()
+            val safeSize = chunkSize.coerceAtLeast(1)
+            return blocks.chunked(safeSize)
+        }
+
+        internal fun buildSingleBlockFallbackPrompt(
+            text: String,
+            targetLanguage: String,
+            sourceLanguage: String? = null,
+            mangaTitle: String = "",
+            previousDialogs: List<Pair<String, String>> = emptyList(),
+        ): String {
+            val sb = StringBuilder()
+            if (mangaTitle.isNotBlank()) {
+                sb.append("Comic: ").append(mangaTitle).append("\n")
+            }
+            if (previousDialogs.isNotEmpty()) {
+                sb.append("Recent context:\n")
+                for ((orig, trans) in previousDialogs) {
+                    sb.append("- \"").append(orig).append("\" -> \"").append(trans).append("\"\n")
+                }
+            }
+            val fromClause = if (!sourceLanguage.isNullOrBlank()) " from $sourceLanguage" else ""
+            sb.append("Translate the following comic dialog or explanatory note$fromClause into $targetLanguage. ")
+            sb.append("Infer omitted subjects from context. ")
+            sb.append("Translate all side notes and explanatory footnotes accurately. ")
+            sb.append("Replace watermarks or site links with \"RTMTH\". ")
+            sb.append("Output ONLY the translation without quotes:\n")
+            sb.append(text)
+            return sb.toString()
         }
 
         internal fun isPolicyOrSafetyError(t: Throwable): Boolean {
@@ -439,22 +546,47 @@ class AICoreTranslator(
             return false
         }
 
-        fun normalizeOcrText(text: String): String {
-            return ComicTextPreprocessor.preprocessOcrBlockText(text)
+        fun normalizeOcrText(
+            text: String,
+            fromLang: TextRecognizerLanguage = TextRecognizerLanguage.ENGLISH,
+        ): String {
+            return ComicTextPreprocessor.preprocessOcrBlockText(text, fromLang)
         }
 
-        fun buildSystemInstruction(targetLangName: String): String {
+        fun buildSystemInstruction(
+            targetLangName: String,
+            fromLang: TextRecognizerLanguage = TextRecognizerLanguage.AUTO,
+        ): String {
+            val sourceHeader = when (fromLang) {
+                TextRecognizerLanguage.JAPANESE -> "from Japanese manga into $targetLangName"
+                TextRecognizerLanguage.KOREAN -> "from Korean manhwa/webtoon into $targetLangName"
+                TextRecognizerLanguage.CHINESE -> "from Chinese manhua into $targetLangName"
+                TextRecognizerLanguage.ENGLISH -> "from English comics into $targetLangName"
+                TextRecognizerLanguage.AUTO -> "into $targetLangName"
+            }
+
+            val languageSpecificRule = when (fromLang) {
+                TextRecognizerLanguage.JAPANESE ->
+                    "1. Japanese-specific rules: Infer omitted subjects/pronouns (I/you/he/she) from surrounding dialog and context. Restructure Japanese SOV sentences into natural $targetLangName word order. Translate Japanese idioms figuratively (e.g., \"猫の手も借りたい\" -> \"sibuk setengah mati\", NEVER literal \"meminjam tangan kucing\"). Keep Japanese honorifics (-san, -kun, -chan, -sama, senpai, sensei) natural for $targetLangName readers. Translate Japanese sound effects (擬音語/擬態語) into expressive comic equivalents and ignore stray furigana OCR noise."
+                TextRecognizerLanguage.KOREAN ->
+                    "1. Korean-specific rules: Infer omitted subjects/pronouns from context. Reflect Korean speech levels (banmal/casual vs jondaetmal/polite) accurately in $targetLangName tone. Preserve relationship honorifics naturally (hyung, oppa, noona, unnie, sunbae, -nim). Keep manhwa terms accurate (각성자 = Awakened, NOT reincarnated). Translate Korean idioms and sound effects (의성어/의태어) idiomatically."
+                TextRecognizerLanguage.CHINESE ->
+                    "1. Chinese-specific rules: Translate 4-character idioms (chengyu) by their true figurative meaning, never literally. Keep wuxia/xianxia/cultivation terms and titles consistent (e.g., qi, Dantian for 丹田, shifu/Guru, senior/junior disciple, Sekte, ranah/realm for 境界, tuan muda). NEVER leave any untranslated Chinese characters (Hanzi) in the $targetLangName output. Infer omitted subjects from context."
+                else ->
+                    "1. Automatically infer and fix comic OCR character misreads (e.g. \"SD WH\" -> \"SO WHY\", \"ANYNATSP\" -> \"ANYWAYS?\", \"VY\" -> \"MY\", \"HON\" -> \"HOW\", \"PEAL\" -> \"DEAL\", \"SLDNLH\" -> \"SLOWLY\", confusing '0'/'O', '1'/'I'/'l')."
+            }
+
             return """
                 You are an expert comic translator specialized in manga, manhwa, and manhua.
-                Translate dialog accurately, naturally, and in character into $targetLangName.
+                Translate dialog accurately, naturally, and in character $sourceHeader.
 
                 Strict rules:
-                1. Automatically infer and fix comic OCR character misreads (e.g. "SD WH" -> "SO WHY", "ANYNATSP" -> "ANYWAYS?", "VY" -> "MY", "HON" -> "HOW", "PEAL" -> "DEAL", "SLDNLH" -> "SLOWLY", confusing '0'/'O', '1'/'I'/'l').
+                $languageSpecificRule
                 2. Translate idioms and expressions by their true conversational meaning, NEVER word-for-word literal calques (e.g., "Grab any student on the street and ask" -> "Coba tanya siswa mana pun di jalanan", NOT "Ambil semua siswa di jalanan"; "He got hurt this badly?" -> "Dia terluka separah ini?", NOT "Dia sangat sertai luka?"; "At this point, it's a miracle he's still alive" -> "Sampai tahap ini, bisa selamat saja sudah keajaiban").
                 3. Maintain consistent character pronouns and honorifics within each scene (e.g., "aku/kamu" for casual speech, inner thoughts, and peers; "saya/Anda" or "Tuan/Pak" for formal and respectful dialogue).
                 4. Keep established comic/manhwa terminology natural and consistent (e.g., Hunter, Gate, Dungeon, Raid, Guild, Rank, Mana, Boss, Awakening, Status Window).
-                5. Ensure every output sentence uses natural, grammatically correct $targetLangName vocabulary (never invent non-existent verb-noun combinations).
-                6. Replace any scanlation watermarks or website URLs (e.g. "colamanga.com") with "RTMTH".
+                5. Ensure every output sentence uses natural, grammatically correct $targetLangName vocabulary (never invent non-existent verb-noun combinations, and never add parenthetical English explanations like "(awakened)").
+                6. Replace any scanlation watermarks or website URLs (e.g. "colamanga.com", "newtoki", "manatoki") with "RTMTH".
                 7. Output a valid JSON object where keys match the exact numeric input keys ("0", "1", "2", ...). Every single input key MUST be present in the output.
                 8. Translate ALL text blocks without exception: speech bubbles, narration boxes, sound effects, side notes, and explanatory translation footnotes (e.g. "*KAIJIN CAN BE TRANSLATED AS 'MONSTER'" -> "*KAIJIN DAPAT DITERJEMAHKAN SEBAGAI MONSTER", "*TORI" -> "*TORI / BURUNG"). Never omit or skip any text block.
                 9. Do NOT include markdown formatting, code fences (```), or explanations. Never include raw unescaped newlines inside JSON string values.
@@ -555,6 +687,7 @@ class AICoreTranslator(
             targetLanguage: String,
             previousDialogs: List<Pair<String, String>>,
             currentTexts: List<String>,
+            sourceLanguage: String? = null,
         ): String {
             val builder = StringBuilder()
 
@@ -562,10 +695,14 @@ class AICoreTranslator(
             val hasComicContext = context.mangaTitle.isNotBlank() ||
                 context.chapterTitle.isNotBlank() ||
                 context.genres.isNotEmpty() ||
-                truncatedSynopsis.isNotBlank()
+                truncatedSynopsis.isNotBlank() ||
+                !sourceLanguage.isNullOrBlank()
 
             if (hasComicContext) {
                 builder.append("### Comic Context:\n")
+                if (!sourceLanguage.isNullOrBlank()) {
+                    builder.append("- Source Language: ").append(sourceLanguage).append("\n")
+                }
                 if (context.mangaTitle.isNotBlank()) {
                     builder.append("- Title: ").append(context.mangaTitle).append("\n")
                 }
@@ -582,8 +719,8 @@ class AICoreTranslator(
             }
 
             if (previousDialogs.isNotEmpty()) {
-                builder.append("### Previous Page Dialogs (for story continuity):\n")
-                for ((orig, trans) in previousDialogs.takeLast(4)) {
+                builder.append("### Previous Dialogs (for story & name continuity):\n")
+                for ((orig, trans) in previousDialogs.takeLast(MAX_CONTEXT_DIALOGS)) {
                     builder.append("- \"").append(orig).append("\" -> \"").append(trans).append("\"\n")
                 }
                 builder.append("\n")
@@ -591,8 +728,9 @@ class AICoreTranslator(
 
             val keyedMap = currentTexts.mapIndexed { index, text -> index.toString() to text }.toMap()
             val jsonObjectString = json.encodeToString(keyedMap)
-            builder.append("### Current Page Texts (Translate to ").append(targetLanguage).append("):\n")
-            builder.append("Translate each numbered text into ").append(targetLanguage)
+            val fromPart = if (!sourceLanguage.isNullOrBlank()) " from $sourceLanguage" else ""
+            builder.append("### Current Page Texts (Translate$fromPart to ").append(targetLanguage).append("):\n")
+            builder.append("Translate each numbered text$fromPart into ").append(targetLanguage)
                 .append(", replace watermarks/URLs with \"RTMTH\", and output ONLY a JSON object with keys from \"0\" to \"")
                 .append(currentTexts.size - 1).append("\":\n")
             builder.append(jsonObjectString)

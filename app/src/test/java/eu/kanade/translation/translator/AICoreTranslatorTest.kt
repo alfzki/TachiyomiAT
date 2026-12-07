@@ -343,4 +343,191 @@ class AICoreTranslatorTest {
         assertTrue(instruction.contains("explanatory translation footnotes"))
         assertTrue(instruction.contains("Never omit or skip any text block"))
     }
+
+    @Test
+    fun `buildSystemInstruction tailors rules for Japanese Korean and Chinese sources`() {
+        val jp = AICoreTranslator.buildSystemInstruction("Indonesian", TextRecognizerLanguage.JAPANESE)
+        assertTrue(jp.contains("from Japanese manga into Indonesian"))
+        assertTrue(jp.contains("Japanese-specific rules"))
+        assertTrue(jp.contains("SOV"))
+
+        val ko = AICoreTranslator.buildSystemInstruction("Indonesian", TextRecognizerLanguage.KOREAN)
+        assertTrue(ko.contains("from Korean manhwa/webtoon into Indonesian"))
+        assertTrue(ko.contains("Korean-specific rules"))
+        assertTrue(ko.contains("banmal"))
+
+        val zh = AICoreTranslator.buildSystemInstruction("Indonesian", TextRecognizerLanguage.CHINESE)
+        assertTrue(zh.contains("from Chinese manhua into Indonesian"))
+        assertTrue(zh.contains("Chinese-specific rules"))
+        assertTrue(zh.contains("chengyu"))
+    }
+
+    @Test
+    fun `chunkBlocks splits dense pages into manageable chunks`() {
+        val blocks = (0 until 19).map { i -> createBlock("Block $i", x = 10f, y = i * 40f) }
+        val chunks = AICoreTranslator.chunkBlocks(blocks, chunkSize = 8)
+
+        assertEquals(3, chunks.size)
+        assertEquals(8, chunks[0].size)
+        assertEquals(8, chunks[1].size)
+        assertEquals(3, chunks[2].size)
+    }
+
+    @Test
+    fun `buildSingleBlockFallbackPrompt preserves comic title source language and recent context`() {
+        val prompt = AICoreTranslator.buildSingleBlockFallbackPrompt(
+            text = "行くぞ！",
+            targetLanguage = "Indonesian",
+            sourceLanguage = "Japanese",
+            mangaTitle = "One Piece",
+            previousDialogs = listOf("準備はいいか？" to "Sudah siap?"),
+        )
+        assertTrue(prompt.contains("Comic: One Piece"))
+        assertTrue(prompt.contains("from Japanese into Indonesian"))
+        assertTrue(prompt.contains("Sudah siap?"))
+        assertTrue(prompt.contains("行くぞ！"))
+    }
+
+    @Test
+    fun `smartMergeBlocks merges vertical Japanese columns right-to-left without spaces`() {
+        val rightCol = TranslationBlock(
+            text = "お前はもう",
+            translation = "",
+            width = 24f,
+            height = 120f,
+            x = 200f,
+            y = 100f,
+            symHeight = 20f,
+            symWidth = 20f,
+            angle = 0f,
+        )
+        val leftCol = TranslationBlock(
+            text = "死んでいる",
+            translation = "",
+            width = 24f,
+            height = 120f,
+            x = 170f,
+            y = 105f,
+            symHeight = 20f,
+            symWidth = 20f,
+            angle = 0f,
+        )
+
+        val merged = eu.kanade.translation.ChapterTranslator.smartMergeBlocks(
+            blocks = listOf(leftCol, rightCol),
+            widthThreshold = 50,
+            xThreshold = 30,
+            yThreshold = 30,
+            fromLang = TextRecognizerLanguage.JAPANESE,
+        )
+
+        assertEquals(1, merged.size)
+        assertEquals("お前はもう死んでいる", merged[0].text)
+    }
+
+    @Test
+    fun `filterJapaneseFurigana removes small kana ruby adjacent to larger Kanji column`() {
+        val kanjiCol = TranslationBlock(
+            text = "魔法少女",
+            translation = "",
+            width = 30f,
+            height = 120f,
+            x = 200f,
+            y = 100f,
+            symHeight = 28f,
+            symWidth = 28f,
+            angle = 0f,
+        )
+        val furigana = TranslationBlock(
+            text = "まほう",
+            translation = "",
+            width = 12f,
+            height = 60f,
+            x = 234f,
+            y = 102f,
+            symHeight = 11f,
+            symWidth = 11f,
+            angle = 0f,
+        )
+        val normalKana = TranslationBlock(
+            text = "すごい！",
+            translation = "",
+            width = 28f,
+            height = 100f,
+            x = 50f,
+            y = 100f,
+            symHeight = 26f,
+            symWidth = 26f,
+            angle = 0f,
+        )
+
+        val filtered = eu.kanade.translation.ChapterTranslator.filterJapaneseFurigana(
+            listOf(kanjiCol, furigana, normalKana),
+        )
+
+        assertEquals(2, filtered.size)
+        assertTrue(filtered.any { it.text == "魔法少女" })
+        assertTrue(filtered.any { it.text == "すごい！" })
+        assertFalse(filtered.any { it.text == "まほう" })
+    }
+
+    @Test
+    fun `MLKitTranslator shouldJoinAdjacentBubbles skips CJK and respects terminal punctuation for English`() {
+        val b1En = createBlock("Are you sure", x = 100f, y = 100f)
+        val b2En = createBlock("about this?", x = 140f, y = 150f)
+        assertTrue(MLKitTranslator.shouldJoinAdjacentBubbles(b1En, b2En, b1En.text, b2En.text, imgWidth = 800f, fromLang = TextRecognizerLanguage.ENGLISH))
+
+        val b1Complete = createBlock("Yes, I am.", x = 100f, y = 100f)
+        assertFalse(MLKitTranslator.shouldJoinAdjacentBubbles(b1Complete, b2En, b1Complete.text, b2En.text, imgWidth = 800f, fromLang = TextRecognizerLanguage.ENGLISH))
+
+        // CJK should NOT use "--" delimiter joining in MLKit
+        val b1Jp = createBlock("これは", x = 100f, y = 100f)
+        val b2Jp = createBlock("本当ですか？", x = 140f, y = 150f)
+        assertFalse(MLKitTranslator.shouldJoinAdjacentBubbles(b1Jp, b2Jp, b1Jp.text, b2Jp.text, imgWidth = 800f, fromLang = TextRecognizerLanguage.JAPANESE))
+    }
+
+    @Test
+    fun `selectBestProbeText prefers Korean Hangul over hallucinated Japanese OCR`() {
+        val hallucinatedJp = "フト,フトサ景O1..! 習叫弾合しC上"
+        val realKo = "진짜 뭐하는 거야..! 당장 멈춰!"
+        assertEquals(realKo, eu.kanade.translation.ChapterTranslator.selectBestProbeText(hallucinatedJp, realKo))
+
+        val realJp = "お前はもう死んでいる！何だと！？"
+        val emptyKo = "O1 23"
+        assertEquals(realJp, eu.kanade.translation.ChapterTranslator.selectBestProbeText(realJp, emptyKo))
+
+        // Chinese Hanzi has kanaCount == 0; hallucinated Korean Hangul must NOT beat clean Chinese Hanzi
+        val realZh = "师父！我的丹田已经恢复了！师兄，你真的突破到金丹境界了吗？"
+        val hallucinatedKoOnZh = "J소! 카무HE주토7! mH, fR를 #]꽃주]숲판 류롯 74?"
+        assertEquals(realZh, eu.kanade.translation.ChapterTranslator.selectBestProbeText(realZh, hallucinatedKoOnZh))
+    }
+
+    @Test
+    fun `filterJapaneseFurigana also removes horizontal furigana above Kanji titles`() {
+        val title = TranslationBlock(
+            text = "愛とは防御力",
+            translation = "",
+            width = 400f,
+            height = 60f,
+            x = 100f,
+            y = 140f,
+            symHeight = 48f,
+            symWidth = 36f,
+            angle = 0f,
+        )
+        val ruby = TranslationBlock(
+            text = "ほうぎょりょく",
+            translation = "",
+            width = 215f,
+            height = 22f,
+            x = 260f,
+            y = 112f,
+            symHeight = 20f,
+            symWidth = 18f,
+            angle = 0f,
+        )
+        val filtered = eu.kanade.translation.ChapterTranslator.filterJapaneseFurigana(listOf(title, ruby))
+        assertEquals(1, filtered.size)
+        assertEquals("愛とは防御力", filtered[0].text)
+    }
 }
