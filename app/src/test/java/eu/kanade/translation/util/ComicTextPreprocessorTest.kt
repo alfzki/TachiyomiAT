@@ -139,4 +139,77 @@ class ComicTextPreprocessorTest {
         assertEquals("Bagian pertama", a3)
         assertEquals("Bagian kedua", b3)
     }
+
+    @Test
+    fun `isLikelyOcrNoiseOrWatermark preserves single CJK characters`() {
+        assertFalse(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("え"))
+        assertFalse(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("死"))
+        assertFalse(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("뭐"))
+        assertFalse(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("不"))
+        assertFalse(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("！"))
+        assertFalse(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("？"))
+    }
+
+    @Test
+    fun `preprocessOcrBlockText joins Japanese and Chinese lines without spaces and fixes katakana marks`() {
+        val jp = ComicTextPreprocessor.preprocessOcrBlockText(
+            "魔 法\n使いのスタ一トとイフリ1 ト",
+            TextRecognizerLanguage.JAPANESE,
+        )
+        assertEquals("魔法使いのスタートとイフリート", jp)
+
+        assertTrue(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("TOON"))
+        assertTrue(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("BTOON"))
+        assertTrue(ComicTextPreprocessor.isLikelyOcrNoiseOrWatermark("STOON"))
+
+        val zh = ComicTextPreprocessor.preprocessOcrBlockText(
+            "你 好\n世 界",
+            TextRecognizerLanguage.CHINESE,
+        )
+        assertEquals("你好世界", zh)
+
+        val ko = ComicTextPreprocessor.preprocessOcrBlockText(
+            "안녕\n하세요",
+            TextRecognizerLanguage.KOREAN,
+        )
+        assertEquals("안녕 하세요", ko)
+    }
+
+    @Test
+    fun `postProcessNmtOutput restores comic glossary terms for CJK source text`() {
+        val koSource = "헌터가 길드와 함께 던전에 들어갔다."
+        val rawIndo = "Pemburu masuk ke penjara bawah tanah bersama serikat pekerja."
+        val processed = ComicTextPreprocessor.postProcessNmtOutput(
+            sourceText = koSource,
+            translatedText = rawIndo,
+            toLang = TextTranslatorLanguage.INDONESIAN,
+        )
+        assertEquals("Hunter masuk ke Dungeon bersama Guild.", processed)
+    }
+
+    @Test
+    fun `postProcessAiOutput removes parenthetical English glosses and leaked Hanzi for Indonesian`() {
+        val zhSource = "师兄，你真的突破到金丹境界了吗？"
+        val rawZh = "Kakak senior, kamu benar-benar berhasil menembus境界 Inti Emas (Golden Core)?"
+        val fixedZh = ComicTextPreprocessor.postProcessAiOutput(
+            sourceText = zhSource,
+            translatedText = rawZh,
+            toLang = TextTranslatorLanguage.INDONESIAN,
+        )
+        assertEquals("Kakak senior, kamu benar-benar berhasil menembus ranah Inti Emas?", fixedZh)
+
+        val dantianSource = "师父！我的丹田已经恢复了！"
+        val rawDantian = "Guru! Meridian intiiku sudah pulih!"
+        assertEquals(
+            "Guru! Dantianku sudah pulih!",
+            ComicTextPreprocessor.postProcessAiOutput(dantianSource, rawDantian, TextTranslatorLanguage.INDONESIAN),
+        )
+
+        val koSource = "말도 안 돼... 이건 각성자만 들어갈 수 있는데!"
+        val rawKo = "Tidak mungkin... Ini hanya bisa diakses oleh orang yang telah bereinkarnasi (awakened)!"
+        assertEquals(
+            "Tidak mungkin... Ini hanya bisa diakses oleh Awakened!",
+            ComicTextPreprocessor.postProcessAiOutput(koSource, rawKo, TextTranslatorLanguage.INDONESIAN),
+        )
+    }
 }

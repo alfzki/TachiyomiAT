@@ -1,11 +1,35 @@
 package eu.kanade.translation.util
 
+import eu.kanade.translation.detector.ComicLanguageDetector
 import eu.kanade.translation.recognizer.TextRecognizerLanguage
 import eu.kanade.translation.translator.TextTranslatorLanguage
 
 object ComicTextPreprocessor {
 
-    private val terminalPunctuation = setOf('.', '?', '!', '…', '"', '\'', '”', '’', ':', ';', ')', ']', '}')
+    private val terminalPunctuation = setOf(
+        '.', '?', '!', '…', '"', '\'', '”', '’', ':', ';', ')', ']', '}',
+        '。', '？', '！', '」', '』', '】', '）', '〜', '～',
+    )
+
+    fun isCjkChar(c: Char): Boolean {
+        return ComicLanguageDetector.isHangul(c) ||
+            ComicLanguageDetector.isKana(c) ||
+            ComicLanguageDetector.isCjkUnified(c)
+    }
+
+    fun isNoSpaceCjkChar(c: Char): Boolean {
+        return ComicLanguageDetector.isKana(c) || ComicLanguageDetector.isCjkUnified(c)
+    }
+
+    fun isValidSingleCharOcr(c: Char): Boolean {
+        return c.isDigit() ||
+            c == '?' ||
+            c == '!' ||
+            c == '？' ||
+            c == '！' ||
+            c == '…' ||
+            isCjkChar(c)
+    }
 
     fun isTerminalPunctuation(char: Char?): Boolean {
         return char != null && char in terminalPunctuation
@@ -18,14 +42,18 @@ object ComicTextPreprocessor {
 
         // Filter punctuation-only noise unless it's valid comic speech punctuation
         if (trimmed.none { it.isLetterOrDigit() }) {
-            val allowedPunctuation = setOf("...", "!?", "?!", "!", "?", "!!", "???", "??", "--")
+            val allowedPunctuation = setOf(
+                "...", "!?", "?!", "!", "?", "!!", "???", "??", "--",
+                "…", "……", "！？", "？！", "！", "？", "！！", "？？",
+            )
             if (trimmed !in allowedPunctuation) {
                 return true
             }
         }
 
         // Single character artifacts (e.g. speed line or edge artifact misread as 'I', 'l', '|', 'A')
-        if (trimmed.length == 1 && !trimmed[0].isDigit() && trimmed != "?" && trimmed != "!") {
+        // Preserve single CJK characters because 1 Hangul/Kana/Kanji/Hanzi can be a complete word
+        if (trimmed.length == 1 && !isValidSingleCharOcr(trimmed[0])) {
             return true
         }
 
@@ -61,17 +89,58 @@ object ComicTextPreprocessor {
             }
         }
 
-        // Scanlation credits
+        // Scanlation credits & common webtoon site watermarks
         val creditPattern =
-            Regex("(?i)\\b(?:read\\s+(?:manga|first|at)|uploaded\\s+by|scanlated\\s+by|translated\\s+by)\\b")
+            Regex("(?i)\\b(?:read\\s+(?:manga|first|at)|uploaded\\s+by|scanlated\\s+by|translated\\s+by|newtoki|manatoki|blacktoon|booktoki)\\b")
         if (creditPattern.containsMatchIn(trimmed) && trimmed.length < 80) {
+            return true
+        }
+
+        // Standalone short webtoon watermark badges (e.g. "TOON", "BTOON", "STOON", "PTOON")
+        if (Regex("(?i)^[a-z]{0,2}toon\\d*$").matches(trimmed)) {
             return true
         }
 
         return false
     }
 
-    fun normalizeWhitespaceAndHyphens(text: String): String {
+    fun normalizeWhitespaceAndHyphens(
+        text: String,
+        fromLang: TextRecognizerLanguage = TextRecognizerLanguage.ENGLISH,
+    ): String {
+        val isNoSpaceCjk = fromLang == TextRecognizerLanguage.JAPANESE ||
+            fromLang == TextRecognizerLanguage.CHINESE ||
+            (
+                fromLang == TextRecognizerLanguage.AUTO &&
+                    text.any { isNoSpaceCjkChar(it) } &&
+                    text.none { ComicLanguageDetector.isHangul(it) }
+                )
+
+        if (isNoSpaceCjk) {
+            val linesJoined = text
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .split('\n')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .fold(StringBuilder()) { acc, line ->
+                    if (acc.isNotEmpty()) {
+                        val prevChar = acc.last()
+                        val nextChar = line.first()
+                        // Only insert space when both sides are Latin/digits
+                        if (!isNoSpaceCjkChar(prevChar) && !isNoSpaceCjkChar(nextChar) &&
+                            prevChar.isLetterOrDigit() && nextChar.isLetterOrDigit()
+                        ) {
+                            acc.append(' ')
+                        }
+                    }
+                    acc.append(line)
+                }
+                .toString()
+
+            return removeSpuriousCjkSpaces(linesJoined).trim()
+        }
+
         return text
             .replace(Regex("([A-Za-z])-\\s*\\n\\s*([A-Za-z])"), "$1$2")
             .replace(Regex("-\\s*\\n\\s*"), "")
@@ -79,6 +148,69 @@ object ComicTextPreprocessor {
             .replace('\n', ' ')
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    /**
+     * Removes stray spaces inserted by OCR between Japanese/Chinese characters
+     * while preserving spaces between Latin words or numbers.
+     */
+    internal fun removeSpuriousCjkSpaces(text: String): String {
+        val sb = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == ' ' || c == '\u3000') {
+                // Find previous non-space and next non-space
+                val prev = sb.lastOrNull()
+                var nextIdx = i + 1
+                while (nextIdx < text.length && (text[nextIdx] == ' ' || text[nextIdx] == '\u3000')) {
+                    nextIdx++
+                }
+                val next = if (nextIdx < text.length) text[nextIdx] else null
+                if (prev != null && next != null && isNoSpaceCjkChar(prev) && isNoSpaceCjkChar(next)) {
+                    i = nextIdx
+                    continue
+                }
+                // Collapse multiple spaces into one
+                if (sb.isNotEmpty() && sb.last() != ' ') {
+                    sb.append(' ')
+                }
+                i = nextIdx
+                continue
+            }
+            sb.append(c)
+            i++
+        }
+        return sb.toString()
+    }
+
+    fun fixCommonCjkOcrTypos(
+        text: String,
+        fromLang: TextRecognizerLanguage,
+    ): String {
+        var result = text
+
+        // Normalize repeated CJK ellipsis dots
+        result = result.replace(Regex("[・·]{3,}"), "…")
+            .replace(Regex("。{3,}"), "…")
+            .replace(Regex("…{3,}"), "……")
+
+        if (fromLang == TextRecognizerLanguage.JAPANESE ||
+            (fromLang == TextRecognizerLanguage.AUTO && result.any { ComicLanguageDetector.isKana(it) })
+        ) {
+            // Prolonged sound mark 'ー' often misread as Kanji '一' (U+4E00), '-', '|', or '1' next to Katakana
+            result = result.replace(Regex("([\\u30A1-\\u30FA])\\s*[一\\-|1]\\s*(?=[\\u30A1-\\u30FA！？!?.。…\\s]|$)"), "$1ー")
+            result = result.replace(Regex("(?<=[\\u30A1-\\u30FA])\\s*[一\\-|1]\\s*([\\u30A1-\\u30FA])"), "ー$1")
+            // Stray vertical bar artifact from speech bubble border/speedline between CJK characters
+            result = result.replace(Regex("([\\u3040-\\u30FF\\u4E00-\\u9FFF])\\|([\\u3040-\\u30FF\\u4E00-\\u9FFF])"), "$1$2")
+        }
+
+        if (fromLang == TextRecognizerLanguage.CHINESE) {
+            // Stray vertical bar artifact between Hanzi
+            result = result.replace(Regex("([\\u4E00-\\u9FFF])\\|([\\u4E00-\\u9FFF])"), "$1$2")
+        }
+
+        return result.trim()
     }
 
     private fun replacePreservingCase(text: String, pattern: String, replacementUpper: String): String {
@@ -250,9 +382,25 @@ object ComicTextPreprocessor {
         return result
     }
 
-    fun preprocessOcrBlockText(rawText: String): String {
-        val normalized = normalizeWhitespaceAndHyphens(rawText)
-        return fixCommonComicOcrTypos(normalized)
+    fun preprocessOcrBlockText(
+        rawText: String,
+        fromLang: TextRecognizerLanguage = TextRecognizerLanguage.ENGLISH,
+    ): String {
+        val normalized = normalizeWhitespaceAndHyphens(rawText, fromLang)
+        return when (fromLang) {
+            TextRecognizerLanguage.JAPANESE,
+            TextRecognizerLanguage.CHINESE,
+            TextRecognizerLanguage.KOREAN,
+            -> fixCommonCjkOcrTypos(normalized, fromLang)
+            TextRecognizerLanguage.AUTO -> {
+                if (normalized.any { isCjkChar(it) }) {
+                    fixCommonCjkOcrTypos(normalized, fromLang)
+                } else {
+                    fixCommonComicOcrTypos(normalized)
+                }
+            }
+            TextRecognizerLanguage.ENGLISH -> fixCommonComicOcrTypos(normalized)
+        }
     }
 
     fun toSentenceCaseForNmt(text: String): String {
@@ -304,7 +452,7 @@ object ComicTextPreprocessor {
         text: String,
         fromLang: TextRecognizerLanguage,
     ): String {
-        val preprocessed = preprocessOcrBlockText(text)
+        val preprocessed = preprocessOcrBlockText(text, fromLang)
         return if (fromLang == TextRecognizerLanguage.ENGLISH) {
             toSentenceCaseForNmt(preprocessed)
         } else {
@@ -323,42 +471,58 @@ object ComicTextPreprocessor {
         result = result.replace(Regex("^[-–—]+\\s*"), "").replace(Regex("\\s+[-–—]+$"), "").trim()
 
         if (toLang == TextTranslatorLanguage.INDONESIAN) {
-            // Hunter
-            if (Regex("(?i)\\bhunters?\\b").containsMatchIn(sourceText)) {
+            // Hunter (EN / KO / JA / ZH)
+            if (Regex("(?i)\\bhunters?\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("헌터") || sourceText.contains("ハンター") || sourceText.contains("猎人")
+            ) {
                 result = result.replace(Regex("(?i)\\bpemburu-pemburu\\b"), "Hunter")
                     .replace(Regex("(?i)\\bpemburu\\b"), "Hunter")
             }
-            // Dungeon
-            if (Regex("(?i)\\bdungeons?\\b").containsMatchIn(sourceText)) {
+            // Dungeon (EN / KO / JA / ZH)
+            if (Regex("(?i)\\bdungeons?\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("던전") || sourceText.contains("ダンジョン") || sourceText.contains("地下城")
+            ) {
                 result = result.replace(Regex("(?i)\\bpenjara bawah tanah\\b"), "Dungeon")
                     .replace(Regex("(?i)\\bruang bawah tanah\\b"), "Dungeon")
             }
-            // Guild
-            if (Regex("(?i)\\bguilds?\\b").containsMatchIn(sourceText)) {
+            // Guild (EN / KO / JA / ZH)
+            if (Regex("(?i)\\bguilds?\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("길드") || sourceText.contains("ギルド") || sourceText.contains("公会")
+            ) {
                 result = result.replace(Regex("(?i)\\bserikat pekerja\\b"), "Guild")
                     .replace(Regex("(?i)\\bserikat\\b"), "Guild")
             }
-            // Raid
-            if (Regex("(?i)\\braids?\\b").containsMatchIn(sourceText)) {
+            // Raid (EN / KO / JA)
+            if (Regex("(?i)\\braids?\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("레이드") || sourceText.contains("レイド")
+            ) {
                 result = result.replace(Regex("(?i)\\bpenggerebekan\\b"), "Raid")
                     .replace(Regex("(?i)\\bserbuan\\b"), "Raid")
             }
-            // Mana
-            if (Regex("(?i)\\bmana\\b").containsMatchIn(sourceText)) {
+            // Mana (EN / KO / JA)
+            if (Regex("(?i)\\bmana\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("마나") || sourceText.contains("マナ")
+            ) {
                 result = result.replace(Regex("(?i)\\bmana\\b"), "Mana")
             }
-            // Gate
-            if (Regex("(?i)\\bgates?\\b").containsMatchIn(sourceText)) {
+            // Gate (EN / KO / JA)
+            if (Regex("(?i)\\bgates?\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("게이트") || sourceText.contains("ゲート")
+            ) {
                 result = result.replace(Regex("(?i)\\bpintu gerbang\\b"), "Gerbang")
                     .replace(Regex("(?i)\\bgerbang\\b"), "Gerbang")
             }
-            // Rank
-            if (Regex("(?i)\\brank\\b").containsMatchIn(sourceText)) {
+            // Rank (EN / KO / JA)
+            if (Regex("(?i)\\brank\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("랭크") || sourceText.contains("ランク")
+            ) {
                 result = result.replace(Regex("(?i)\\bperingkat\\s+([A-Za-z0-9]+)\\b"), "Rank $1")
                     .replace(Regex("(?i)\\bperingkat\\b"), "Rank")
             }
-            // Awakening
-            if (Regex("(?i)\\bawakening\\b").containsMatchIn(sourceText)) {
+            // Awakening (EN / KO / JA)
+            if (Regex("(?i)\\bawakening\\b").containsMatchIn(sourceText) ||
+                sourceText.contains("각성") || sourceText.contains("覚醒")
+            ) {
                 result = result.replace(Regex("(?i)\\bkebangkitan\\b"), "Awakening")
             }
             // Tempered Body
@@ -367,6 +531,65 @@ object ComicTextPreprocessor {
                     .replace(Regex("(?i)\\btubuh\\s+marah\\s+tubuh\\s+marah\\b"), "Tempered Body")
                     .replace(Regex("(?i)\\btubuh\\s+marah\\b"), "Tempered Body")
             }
+        }
+
+        return result
+    }
+
+    /**
+     * Cleans up minor artifacts from small on-device LLMs (AICore / Gemini Nano / Gemma 4):
+     * - Strips unsolicited parenthetical English glosses like "(awakened)" or "(Golden Core)"
+     *   when the source text did not contain parentheses.
+     * - Replaces or strips stray leaked CJK characters inside Latin-script translations (e.g. "menembus境界 Inti Emas").
+     * - Fixes common CJK cultivation/manhwa mistranslations in Indonesian (e.g. 丹田 -> Dantian, 각성자 -> Awakened).
+     */
+    fun postProcessAiOutput(
+        sourceText: String,
+        translatedText: String,
+        toLang: TextTranslatorLanguage,
+    ): String {
+        var result = translatedText.trim()
+        if (result.isEmpty() || result.equals("RTMTH", ignoreCase = true)) return result
+
+        val baseTargetCode = toLang.code.lowercase().substringBefore("-").substringBefore("_")
+        val isLatinTarget = baseTargetCode !in setOf("zh", "ja", "ko")
+
+        if (isLatinTarget) {
+            // 1. Remove unsolicited parenthetical English glosses e.g. "Inti Emas (Golden Core)" -> "Inti Emas"
+            val sourceHasParens = sourceText.contains('(') || sourceText.contains('（')
+            if (!sourceHasParens) {
+                result = result.replace(Regex("\\s*\\([A-Za-z][A-Za-z\\s-]{1,30}\\)"), "")
+            }
+
+            // 2. Replace well-known leaked CJK terms in Indonesian output before stripping stray CJK chars
+            if (toLang == TextTranslatorLanguage.INDONESIAN) {
+                result = result
+                    .replace("境界", " ranah ")
+                    .replace("丹田", " Dantian ")
+                    .replace("宗门", " Sekte ")
+                    .replace("金丹", " Inti Emas ")
+                    .replace("각성자", " Awakened ")
+
+                if (sourceText.contains("丹田")) {
+                    result = result.replace(Regex("(?i)\\bmeridian\\s+intii?ku\\b"), "Dantianku")
+                        .replace(Regex("(?i)\\bmeridian\\s+intii?\\b"), "Dantian")
+                }
+                if (sourceText.contains("각성자")) {
+                    result = result.replace(Regex("(?i)\\borang\\s+yang\\s+telah\\s+bereinkarnasi\\b"), "Awakened")
+                        .replace(Regex("(?i)\\byang\\s+telah\\s+bereinkarnasi\\b"), "yang telah Awakening")
+                }
+            }
+
+            // 3. Strip any remaining stray CJK characters leaked inside a Latin-script sentence
+            val hasLatinLetters = result.any { it in 'a'..'z' || it in 'A'..'Z' }
+            if (hasLatinLetters && result.any { isCjkChar(it) }) {
+                result = result.replace(Regex("[\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]+"), " ")
+            }
+
+            // Collapse extra spaces and clean space before punctuation
+            result = result.replace(Regex("\\s+"), " ")
+                .replace(Regex("\\s+([,.!?;:])"), "$1")
+                .trim()
         }
 
         return result
