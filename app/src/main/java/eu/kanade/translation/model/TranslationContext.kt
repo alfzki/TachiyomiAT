@@ -8,5 +8,6 @@ data class TranslationContext(
     val genres: List<String> = emptyList(),
     val synopsis: String = "",
     val pageBitmapLoader: (suspend (pageKey: String) -> Bitmap?)? = null,
+    val pageRegionBitmapLoader: (suspend (pageKey: String, topY: Float, bottomY: Float) -> Bitmap?)? = null,
     val onPageProgress: ((pageIndex: Int, totalPages: Int) -> Unit)? = null,
 )
