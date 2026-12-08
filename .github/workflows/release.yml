@@ -55,8 +55,16 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
 
-      - name: Build Release & Debug
-        run: ./gradlew assembleRelease assembleDebug -Pdist=github
+      - name: Build Release
+        run: ./gradlew assembleRelease -Pdist=github
+        env:
+          storeFile: ${{ runner.temp }}/antsy.keystore
+          storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyAlias: ${{ secrets.ALIAS }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Build Debug
+        run: ./gradlew assembleDebug
         env:
           storeFile: ${{ runner.temp }}/antsy.keystore
           storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
