@@ -37,8 +37,8 @@ android {
     defaultConfig {
         applicationId = "app.kanade.tachiyomi.at"
 
-        versionCode = 42
-        versionName = "0.21.3-at-5"
+        versionCode = 43
+        versionName = "0.21.3-at-6"
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
