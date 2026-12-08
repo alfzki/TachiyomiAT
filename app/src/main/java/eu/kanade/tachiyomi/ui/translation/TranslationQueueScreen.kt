@@ -229,8 +229,16 @@ object TranslationQueueScreen : Screen() {
                     Translation.State.TRANSLATING -> {
                         val progressText = if (totalPages > 0) {
                             when (stage) {
-                                Translation.Stage.OCR -> stringResource(ATMR.strings.translation_ocr_progress, progress, totalPages)
-                                Translation.Stage.TRANSLATING -> stringResource(ATMR.strings.translation_translating_progress, progress, totalPages)
+                                Translation.Stage.OCR -> stringResource(
+                                    ATMR.strings.translation_ocr_progress,
+                                    progress,
+                                    totalPages,
+                                )
+                                Translation.Stage.TRANSLATING -> stringResource(
+                                    ATMR.strings.translation_translating_progress,
+                                    progress,
+                                    totalPages,
+                                )
                             }
                         } else {
                             stringResource(MR.strings.loading)
@@ -245,7 +253,9 @@ object TranslationQueueScreen : Screen() {
                         if (totalPages > 0) {
                             val fraction = when (stage) {
                                 Translation.Stage.OCR -> (progress.toFloat() / totalPages.toFloat()) * 0.5f
-                                Translation.Stage.TRANSLATING -> 0.5f + (progress.toFloat() / totalPages.toFloat()) * 0.5f
+                                Translation.Stage.TRANSLATING ->
+                                    0.5f +
+                                        (progress.toFloat() / totalPages.toFloat()) * 0.5f
                             }.coerceIn(0.01f, 0.98f)
 
                             LinearProgressIndicator(

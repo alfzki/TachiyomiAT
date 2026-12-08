@@ -91,7 +91,9 @@ object ComicTextPreprocessor {
 
         // Scanlation credits & common webtoon site watermarks
         val creditPattern =
-            Regex("(?i)\\b(?:read\\s+(?:manga|first|at)|uploaded\\s+by|scanlated\\s+by|translated\\s+by|newtoki|manatoki|blacktoon|booktoki)\\b")
+            Regex(
+                "(?i)\\b(?:read\\s+(?:manga|first|at)|uploaded\\s+by|scanlated\\s+by|translated\\s+by|newtoki|manatoki|blacktoon|booktoki)\\b",
+            )
         if (creditPattern.containsMatchIn(trimmed) && trimmed.length < 80) {
             return true
         }
@@ -199,10 +201,12 @@ object ComicTextPreprocessor {
             (fromLang == TextRecognizerLanguage.AUTO && result.any { ComicLanguageDetector.isKana(it) })
         ) {
             // Prolonged sound mark 'ー' often misread as Kanji '一' (U+4E00), '-', '|', or '1' next to Katakana
-            result = result.replace(Regex("([\\u30A1-\\u30FA])\\s*[一\\-|1]\\s*(?=[\\u30A1-\\u30FA！？!?.。…\\s]|$)"), "$1ー")
+            result =
+                result.replace(Regex("([\\u30A1-\\u30FA])\\s*[一\\-|1]\\s*(?=[\\u30A1-\\u30FA！？!?.。…\\s]|$)"), "$1ー")
             result = result.replace(Regex("(?<=[\\u30A1-\\u30FA])\\s*[一\\-|1]\\s*([\\u30A1-\\u30FA])"), "ー$1")
             // Stray vertical bar artifact from speech bubble border/speedline between CJK characters
-            result = result.replace(Regex("([\\u3040-\\u30FF\\u4E00-\\u9FFF])\\|([\\u3040-\\u30FF\\u4E00-\\u9FFF])"), "$1$2")
+            result =
+                result.replace(Regex("([\\u3040-\\u30FF\\u4E00-\\u9FFF])\\|([\\u3040-\\u30FF\\u4E00-\\u9FFF])"), "$1$2")
         }
 
         if (fromLang == TextRecognizerLanguage.CHINESE) {

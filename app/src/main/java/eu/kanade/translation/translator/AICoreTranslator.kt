@@ -76,6 +76,7 @@ class AICoreTranslator(
 ) : TextTranslator {
 
     private val clampedMaxOutputTokens = maxOutputTokens.coerceIn(128, 1024)
+
     // On-device small LLMs hallucinate or break JSON at high temperatures (e.g. default 1.0);
     // cap to 0.4f for faithful, consistent comic translation.
     private val clampedTemperature = temperature.coerceIn(0.0f, 0.4f)
@@ -204,7 +205,9 @@ class AICoreTranslator(
 
                             val unwrappedTrans = trans?.let { raw ->
                                 if (raw.startsWith("{") || raw.startsWith("```")) {
-                                    parseTranslationsResponse(raw, expectedCount = 1)?.get(0)?.takeIf { it.isNotBlank() }
+                                    parseTranslationsResponse(raw, expectedCount = 1)?.get(0)?.takeIf {
+                                        it.isNotBlank()
+                                    }
                                         ?: raw
                                 } else {
                                     raw
@@ -731,7 +734,9 @@ class AICoreTranslator(
             val fromPart = if (!sourceLanguage.isNullOrBlank()) " from $sourceLanguage" else ""
             builder.append("### Current Page Texts (Translate$fromPart to ").append(targetLanguage).append("):\n")
             builder.append("Translate each numbered text$fromPart into ").append(targetLanguage)
-                .append(", replace watermarks/URLs with \"RTMTH\", and output ONLY a JSON object with keys from \"0\" to \"")
+                .append(
+                    ", replace watermarks/URLs with \"RTMTH\", and output ONLY a JSON object with keys from \"0\" to \"",
+                )
                 .append(currentTexts.size - 1).append("\":\n")
             builder.append(jsonObjectString)
 
@@ -793,12 +798,16 @@ class AICoreTranslator(
                     val element = json.parseToJsonElement(jsonSubstr)
                     if (element is JsonArray) {
                         element.map { if (it is JsonPrimitive) it.content else it.toString() }
-                    } else null
+                    } else {
+                        null
+                    }
                 } catch (_: Throwable) {
                     try {
                         val jsonArr = JSONArray(jsonSubstr)
                         (0 until jsonArr.length()).map { jsonArr.optString(it, "") }
-                    } catch (_: Throwable) { null }
+                    } catch (_: Throwable) {
+                        null
+                    }
                 }
 
                 // If array size matches exactly, we can map 1-to-1 safely without any shifting risks
@@ -835,12 +844,16 @@ class AICoreTranslator(
                     val element = json.parseToJsonElement(jsonSubstr)
                     if (element is JsonArray) {
                         element.map { if (it is JsonPrimitive) it.content else it.toString() }
-                    } else null
+                    } else {
+                        null
+                    }
                 } catch (_: Throwable) {
                     try {
                         val jsonArray = JSONArray(jsonSubstr)
                         (0 until jsonArray.length()).map { jsonArray.optString(it, "") }
-                    } catch (_: Throwable) { null }
+                    } catch (_: Throwable) {
+                        null
+                    }
                 }
                 if (jsonResult != null) {
                     if (expectedCount == null || jsonResult.size == expectedCount) {

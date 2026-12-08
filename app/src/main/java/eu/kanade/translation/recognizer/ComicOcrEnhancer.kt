@@ -146,7 +146,11 @@ object ComicOcrEnhancer {
         if (verticalCount * 2 >= linesWithBounds.size) {
             // Vertical CJK columns inside one bubble: read right-to-left, no spaces between columns
             return linesWithBounds
-                .sortedWith(compareByDescending<Pair<Text.Line, android.graphics.Rect>> { it.second.left }.thenBy { it.second.top })
+                .sortedWith(
+                    compareByDescending<Pair<Text.Line, android.graphics.Rect>> {
+                        it.second.left
+                    }.thenBy { it.second.top },
+                )
                 .joinToString("") { it.first.text.trim() }
         }
 

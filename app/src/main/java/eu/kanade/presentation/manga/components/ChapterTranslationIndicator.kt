@@ -160,7 +160,11 @@ private fun TranslatingIndicator(
             if (totalPages > 0) {
                 val progressText = when (stage) {
                     Translation.Stage.OCR -> stringResource(ATMR.strings.translation_ocr_progress, progress, totalPages)
-                    Translation.Stage.TRANSLATING -> stringResource(ATMR.strings.translation_translating_progress, progress, totalPages)
+                    Translation.Stage.TRANSLATING -> stringResource(
+                        ATMR.strings.translation_translating_progress,
+                        progress,
+                        totalPages,
+                    )
                 }
                 DropdownMenuItem(
                     text = {

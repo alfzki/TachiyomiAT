@@ -79,7 +79,9 @@ class MLKitTranslator(
                 if (i + 1 < blocks.size) {
                     val next = blocks[i + 1]
                     val cleanB = ComicTextPreprocessor.preprocessOcrBlockText(next.text, fromLang)
-                    if (cleanB.isNotBlank() && shouldJoinAdjacentBubbles(current, next, cleanA, cleanB, page.imgWidth, fromLang)) {
+                    if (cleanB.isNotBlank() &&
+                        shouldJoinAdjacentBubbles(current, next, cleanA, cleanB, page.imgWidth, fromLang)
+                    ) {
                         val prepA = ComicTextPreprocessor.prepareForNmt(cleanA, fromLang)
                         val prepB = ComicTextPreprocessor.prepareForNmt(cleanB, fromLang)
                         val joinedSource = "$prepA$JOIN_DELIMITER$prepB"

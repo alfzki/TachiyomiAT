@@ -156,7 +156,9 @@ class ChapterTranslator(
                     while (true) {
                         val activeTranslations =
                             queue.asSequence().filter { it.status.value <= Translation.State.TRANSLATING.value }
-                                .groupBy { it.source }.toList().take(5).map { (_, translations) -> translations.first() }
+                                .groupBy {
+                                    it.source
+                                }.toList().take(5).map { (_, translations) -> translations.first() }
                         emit(activeTranslations)
 
                         if (activeTranslations.isEmpty()) break
@@ -1145,7 +1147,9 @@ class ChapterTranslator(
 
             // Prefer Korean only when Korean recognizer produces genuinely clean Hangul
             // (prevents Korean OCR hallucinations on Chinese Hanzi pages where kanaCount == 0)
-            if (hangulCount >= 3 && hangulRatio >= 0.65f && (hangulCount > jpTotal || hangulRatio > jpCjkRatio + 0.10f)) {
+            if (hangulCount >= 3 && hangulRatio >= 0.65f &&
+                (hangulCount > jpTotal || hangulRatio > jpCjkRatio + 0.10f)
+            ) {
                 return ko
             }
             if (jpTotal >= 3) {
@@ -1249,7 +1253,8 @@ class ChapterTranslator(
             val minH = minOf(left.height, right.height).coerceAtLeast(1f)
             val hasVerticalOverlap = (overlapHeight / minH) >= 0.35f
 
-            val isTopAligned = abs(left.y - right.y) <= maxOf(yThreshold.toFloat(), maxOf(left.symHeight, right.symHeight) * 1.5f)
+            val isTopAligned =
+                abs(left.y - right.y) <= maxOf(yThreshold.toFloat(), maxOf(left.symHeight, right.symHeight) * 1.5f)
             val isFontCompatible = maxOf(left.symHeight, right.symHeight) <=
                 minOf(left.symHeight, right.symHeight).coerceAtLeast(1f) * 1.65f
 
@@ -1288,7 +1293,15 @@ class ChapterTranslator(
                             current = mergeVerticalCjkBlocks(current, next)
                             skip[j] = true
                             mergedInPass = true
-                        } else if (shouldMergeTextBlock(current, next, widthThreshold, xThreshold, yThreshold, fromLang)) {
+                        } else if (shouldMergeTextBlock(
+                                current,
+                                next,
+                                widthThreshold,
+                                xThreshold,
+                                yThreshold,
+                                fromLang,
+                            )
+                        ) {
                             current = mergeTextBlock(current, next, fromLang)
                             skip[j] = true
                             mergedInPass = true
@@ -1333,7 +1346,9 @@ class ChapterTranslator(
             val isLeftAligned = kotlin.math.abs(top.x - bottom.x) < xThreshold &&
                 ((bottom.width < top.width) || kotlin.math.abs(top.width - bottom.width) < widthThreshold)
 
-            val fontRatioLimit = if (fromLang == TextRecognizerLanguage.JAPANESE || fromLang == TextRecognizerLanguage.CHINESE) {
+            val fontRatioLimit = if (fromLang == TextRecognizerLanguage.JAPANESE ||
+                fromLang == TextRecognizerLanguage.CHINESE
+            ) {
                 1.65f
             } else {
                 2.2f

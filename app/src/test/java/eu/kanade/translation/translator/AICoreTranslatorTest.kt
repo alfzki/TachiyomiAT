@@ -475,15 +475,42 @@ class AICoreTranslatorTest {
     fun `MLKitTranslator shouldJoinAdjacentBubbles skips CJK and respects terminal punctuation for English`() {
         val b1En = createBlock("Are you sure", x = 100f, y = 100f)
         val b2En = createBlock("about this?", x = 140f, y = 150f)
-        assertTrue(MLKitTranslator.shouldJoinAdjacentBubbles(b1En, b2En, b1En.text, b2En.text, imgWidth = 800f, fromLang = TextRecognizerLanguage.ENGLISH))
+        assertTrue(
+            MLKitTranslator.shouldJoinAdjacentBubbles(
+                b1En,
+                b2En,
+                b1En.text,
+                b2En.text,
+                imgWidth = 800f,
+                fromLang = TextRecognizerLanguage.ENGLISH,
+            ),
+        )
 
         val b1Complete = createBlock("Yes, I am.", x = 100f, y = 100f)
-        assertFalse(MLKitTranslator.shouldJoinAdjacentBubbles(b1Complete, b2En, b1Complete.text, b2En.text, imgWidth = 800f, fromLang = TextRecognizerLanguage.ENGLISH))
+        assertFalse(
+            MLKitTranslator.shouldJoinAdjacentBubbles(
+                b1Complete,
+                b2En,
+                b1Complete.text,
+                b2En.text,
+                imgWidth = 800f,
+                fromLang = TextRecognizerLanguage.ENGLISH,
+            ),
+        )
 
         // CJK should NOT use "--" delimiter joining in MLKit
         val b1Jp = createBlock("これは", x = 100f, y = 100f)
         val b2Jp = createBlock("本当ですか？", x = 140f, y = 150f)
-        assertFalse(MLKitTranslator.shouldJoinAdjacentBubbles(b1Jp, b2Jp, b1Jp.text, b2Jp.text, imgWidth = 800f, fromLang = TextRecognizerLanguage.JAPANESE))
+        assertFalse(
+            MLKitTranslator.shouldJoinAdjacentBubbles(
+                b1Jp,
+                b2Jp,
+                b1Jp.text,
+                b2Jp.text,
+                imgWidth = 800f,
+                fromLang = TextRecognizerLanguage.JAPANESE,
+            ),
+        )
     }
 
     @Test
